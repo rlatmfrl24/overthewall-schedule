@@ -46,10 +46,8 @@ export const WeeklyScheduleItem = ({
         ? {
             label: "휴방",
             icon: Ban,
-            cardClassName:
-              "border-rose-200/90 bg-background/95 dark:border-rose-900/70 dark:bg-card/95",
-            chipClassName:
-              "border-transparent bg-rose-600 text-white dark:bg-rose-500 dark:text-white",
+            cardClassName: "border-border bg-muted",
+            chipClassName: "border-muted-foreground/50 bg-card text-card-foreground",
           }
         : schedule.status === "게릴라"
           ? {
