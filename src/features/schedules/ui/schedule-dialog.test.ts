@@ -2,7 +2,7 @@ import { createMemberFixture } from "@/test/member-fixtures";
 // @vitest-environment jsdom
 import { UnsavedChangesContext } from "@/shared/lib/unsaved-changes";
 import React from "react";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Member } from "@/features/members";
 import type { ScheduleItem } from "../model/schedule";
@@ -53,6 +53,7 @@ const renderDialog = (
   render(
     React.createElement(ScheduleDialog, {
       open: true,
+      inputMode: "stepper",
       onOpenChange,
       onSubmit,
       members: [member],
@@ -164,7 +165,7 @@ describe("ScheduleDialog", () => {
   });
   it("멤버가 없으면 기본 정보 단계에서 Enter 진행과 저장을 차단한다",()=>{
     const onSubmit=vi.fn();
-    render(React.createElement(ScheduleDialog,{open:true,onSubmit,members:[member]}));
+    render(React.createElement(ScheduleDialog,{open:true,inputMode:"stepper",onSubmit,members:[member]}));
     const selector=screen.getByRole("combobox",{name:/멤버/});
     fireEvent.submit(selector.closest("form")!);
     expect(selector.getAttribute("aria-invalid")).toBe("true");
@@ -189,7 +190,7 @@ describe("ScheduleDialog", () => {
     expect((await screen.findByRole("textbox",{name:"제목"}) as HTMLTextAreaElement).value).toBe("저장 대기 중인 초안");
   });
   it("종료 이후 일반 입력을 막고 관리자에게 공개 예외 안내를 제공한다", () => {
-    const props = { open: true, onSubmit: vi.fn(), members: [{ ...member, code: "bing_hayu" }],
+    const props = { open: true, inputMode: "stepper" as const, onSubmit: vi.fn(), members: [{ ...member, code: "bing_hayu" }],
       initialMemberUid: member.uid, initialDate: new Date("2026-11-16T12:00:00+09:00") };
     const view = render(React.createElement(ScheduleDialog, props));
     expect(screen.getByText("운영 종료 이후 일정은 관리자만 변경할 수 있습니다.")).toBeTruthy();
@@ -213,6 +214,132 @@ describe("ScheduleDialog", () => {
 
   afterEach(() => {
     cleanup();
+  });
+
+  it("기본 입력 화면의 멤버·날짜·상태·제목·시간을 확인하고 수정한 뒤 저장한다", async () => {
+    const onSubmit = vi.fn();
+    render(React.createElement(ScheduleDialog, {
+      open: true, onSubmit, members: [member], initialMemberUid: member.uid,
+      initialDate: new Date(2026, 5, 23, 12),
+    }));
+    expect(screen.queryByRole("navigation", { name: "스케쥴 추가 단계" })).toBeNull();
+    expect(screen.getByRole("combobox", { name: "멤버" }).textContent).toContain(member.name);
+    expect(screen.getByLabelText("날짜")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "방송" }).getAttribute("aria-pressed")).toBe("true");
+    const input = screen.getByLabelText("제목") as HTMLTextAreaElement;
+    const title = "방송 첫 줄\n방송 두 번째 줄";
+    fireEvent.change(input, { target: { value: title } });
+    fireEvent.click(screen.getByRole("checkbox", { name: "시간 미정" }));
+    fireEvent.change(screen.getByLabelText("방송 시작 시간"), { target: { value: "21:35" } });
+    fireEvent.submit(input.closest("form")!);
+
+    const review = screen.getByRole("group", { name: "저장 확인" });
+    expect(document.activeElement).toBe(review);
+    expect(within(review).getByText(member.name)).toBeTruthy();
+    expect(within(review).getByText("2026-06-23")).toBeTruthy();
+    expect(within(review).getByText("21:35")).toBeTruthy();
+    expect(within(review).getByText("방송 첫 줄 방송 두 번째 줄").textContent).toBe(title);
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(fetchSchedulesMock).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "입력 수정" }));
+    expect((screen.getByLabelText("제목") as HTMLTextAreaElement).value).toBe(title);
+    expect(screen.getByDisplayValue("21:35")).toBeTruthy();
+    fireEvent.click(screen.getByRole("checkbox", { name: "시간 미정" }));
+    fireEvent.click(screen.getByRole("button", { name: "저장 내용 확인" }));
+    expect(within(screen.getByRole("group", { name: "저장 확인" })).getByText("시간 미정")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "입력 수정" }));
+    expect(screen.getByRole("checkbox", { name: "시간 미정" }).getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(screen.getByRole("checkbox", { name: "시간 미정" }));
+    expect(screen.getByDisplayValue("21:35")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "저장 내용 확인" }));
+    fireEvent.click(screen.getByRole("button", { name: "스케쥴 추가" }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      member_uid: member.uid, date: new Date(2026, 5, 23, 12), title, status: "방송", start_time: "21:35",
+    })));
+  });
+
+  it.each([
+    [undefined, member, "멤버를 선택해주세요."],
+    [member.uid, { ...member, code: "bing_hayu" }, "선택한 날짜에 일정을 추가할 수 있는 멤버를 선택해주세요."],
+  ])("입력 확인이 거절되면 멤버 필드에 오류를 연결하고 포커스를 옮긴다", (initialMemberUid, availableMember, message) => {
+    const onSubmit = vi.fn();
+    render(React.createElement(ScheduleDialog, {
+      open: true, onSubmit, members: [availableMember], initialMemberUid,
+      initialDate: new Date(2026, 10, 16, 12),
+    }));
+    const selector = screen.getByRole("combobox", { name: "멤버" });
+    const scrollIntoView = vi.fn();
+    selector.scrollIntoView = scrollIntoView;
+    fireEvent.click(screen.getByRole("button", { name: "저장 내용 확인" }));
+    expect(document.activeElement).toBe(selector);
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: "center" });
+    expect(selector.getAttribute("aria-invalid")).toBe("true");
+    expect(selector.getAttribute("aria-describedby")).toBe(screen.getByText(message).id);
+    expect(screen.queryByRole("group", { name: "저장 확인" })).toBeNull();
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(fetchSchedulesMock).not.toHaveBeenCalled();
+  });
+
+  it("입력 방식 변경은 열려 있는 초안을 유지하고 다음 진입부터 적용된다", () => {
+    const props = { onSubmit: vi.fn(), members: [member], initialMemberUid: member.uid };
+    const view = render(React.createElement(ScheduleDialog, { ...props, open: true }));
+    fireEvent.change(screen.getByLabelText("제목"), { target: { value: "작성 중" } });
+    view.rerender(React.createElement(ScheduleDialog, { ...props, open: true, inputMode: "stepper", inputModeLoading: true }));
+    expect(screen.getByDisplayValue("작성 중")).toBeTruthy();
+    expect(screen.queryByRole("navigation", { name: "스케쥴 추가 단계" })).toBeNull();
+    expect(screen.queryByText("일정 추가 방식을 불러오는 중…")).toBeNull();
+    view.rerender(React.createElement(ScheduleDialog, { ...props, open: false, inputMode: "stepper" }));
+    view.rerender(React.createElement(ScheduleDialog, { ...props, open: true, inputMode: "stepper" }));
+    expect(screen.getByRole("navigation", { name: "스케쥴 추가 단계" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "일정 내용 입력" }));
+    expect(screen.queryByDisplayValue("작성 중")).toBeNull();
+  });
+
+  it("계정 설정을 처음 불러오는 동안 입력을 열지 않고 응답의 단계별 입력으로 시작한다", async () => {
+    const props = { open: true, onSubmit: vi.fn(), onOpenChange: vi.fn(), members: [member], initialMemberUid: member.uid };
+    const view = render(React.createElement(ScheduleDialog, { ...props, inputModeLoading: true }));
+    expect(screen.getByRole("status").textContent).toBe("일정 추가 방식을 불러오는 중…");
+    expect(screen.queryByRole("combobox", { name: "멤버" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "취소" }));
+    await waitFor(() => expect(props.onOpenChange).toHaveBeenCalledWith(false));
+    view.rerender(React.createElement(ScheduleDialog, { ...props, open: false, inputModeLoading: true }));
+    view.rerender(React.createElement(ScheduleDialog, { ...props, inputModeLoading: true }));
+    view.rerender(React.createElement(ScheduleDialog, { ...props, inputMode: "stepper" }));
+    expect(await screen.findByRole("navigation", { name: "스케쥴 추가 단계" })).toBeTruthy();
+    expect(screen.getByRole("combobox", { name: "멤버" }).textContent).toContain(member.name);
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("한 화면의 삭제 영향 확인을 취소하면 초안을 보존하고 재시도는 한 번만 저장한다", async () => {
+    fetchSchedulesMock.mockResolvedValue([{ ...schedule, status: "휴방", title: "삭제될 휴방" }]);
+    const onSubmit = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValue(undefined);
+    render(React.createElement(ScheduleDialog, {
+      open: true, onSubmit, members: [member], initialMemberUid: member.uid,
+    }));
+    fireEvent.change(screen.getByLabelText("제목"), { target: { value: "새 방송" } });
+    fireEvent.click(screen.getByRole("button", { name: "저장 내용 확인" }));
+    const save = screen.getByRole("button", { name: "스케쥴 추가" });
+    fireEvent.click(save);
+    const conflict = await screen.findByRole("alertdialog");
+    expect(within(conflict).getByText(/삭제될 휴방/)).toBeTruthy();
+    fireEvent.click(within(conflict).getByRole("button", { name: "취소" }));
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(within(screen.getByRole("group", { name: "저장 확인" })).getByText("새 방송")).toBeTruthy();
+    fireEvent.click(save);
+    fireEvent.click(await screen.findByRole("button", { name: "삭제 후 저장" }));
+    expect(await screen.findByRole("alert")).toHaveProperty("textContent", expect.stringContaining("저장하지 못했습니다"));
+
+    fetchSchedulesMock.mockResolvedValueOnce([]);
+    const retry = screen.getByRole("button", { name: "다시 조회하고 저장" });
+    const form = retry.closest("form")!;
+    act(() => {
+      fireEvent.click(retry);
+      fireEvent.submit(form);
+    });
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(2));
+    expect(fetchSchedulesMock).toHaveBeenCalledTimes(3);
+    expect(onSubmit).toHaveBeenLastCalledWith(expect.objectContaining({ title: "새 방송" }));
   });
 
   it("신규 스케쥴은 시간 미정으로 시작하고 시간 없이 저장한다", async () => {

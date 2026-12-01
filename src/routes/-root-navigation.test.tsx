@@ -11,7 +11,10 @@ import { apiFetch } from "@/shared/api/client";
 import { Route } from "./__root";
 import {SITE_OPENS_AT} from '@contracts/site-publication';
 
-vi.mock('@clerk/clerk-react',()=>({useAuth:()=>({isLoaded:true,sessionId:null})}));
+vi.mock('@clerk/clerk-react',()=>({
+  useAuth:()=>({isLoaded:true,sessionId:null}),
+  useSession:()=>({session:null}),
+}));
 
 vi.mock("@/app/layout", () => ({
   getAppChromeMode: () => "public",

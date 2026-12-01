@@ -23,6 +23,7 @@ import {
 import { useAnimations } from "@/shared/ui/animation-provider";
 import { Switch } from "@/shared/ui/switch";
 import { ModeToggle } from "@/app/layout/mode-toggle";
+import { ScheduleInputModeSetting } from "./schedule-input-mode-setting";
 import { Button } from "@/shared/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/shared/ui/popover";
 import {
@@ -397,7 +398,7 @@ function PublicUserMenu({
         side={side}
         align={side === "top" ? "start" : "end"}
         sideOffset={8}
-        className="w-72 overflow-hidden rounded-xl p-0 shadow-lg"
+        className="max-h-(--radix-popover-content-available-height) w-72 overflow-y-auto rounded-xl p-0 shadow-lg"
         aria-label="사용자 메뉴"
       >
         <div className="flex min-w-0 items-center gap-3 px-4 py-3">
@@ -421,6 +422,7 @@ function PublicUserMenu({
             {relatedScheduleLink.label} 표시
             <Switch checked={showRelatedScheduleLink} onCheckedChange={onRelatedScheduleLinkChange} aria-label={`${relatedScheduleLink.label} 표시`} />
           </label>
+            <ScheduleInputModeSetting />
         </div>
         <div className="border-t p-1.5">
           <AuthControls />

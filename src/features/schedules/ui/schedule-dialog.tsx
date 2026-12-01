@@ -5,6 +5,7 @@ import { format } from "date-fns";
 import { cn } from "@/shared/lib/utils";
 import type { Member } from "@/features/members";
 import { site } from "@/shared/config/site";
+import { DEFAULT_SCHEDULE_INPUT_MODE, type ScheduleInputMode } from "@contracts/schedule-input-mode";
 import { isScheduleMemberActive } from "@contracts/schedule-member-policy";
 import { fetchSchedulesByDate } from "../api/schedules";
 import type { ScheduleItem, ScheduleStatus } from "../model/schedule";
@@ -100,6 +101,8 @@ const QUICK_TIME_PRESET_GROUPS = [
 
 interface ScheduleDialogProps {
   isAdmin?: boolean;
+  inputMode?: ScheduleInputMode;
+  inputModeLoading?: boolean;
   onSubmit: (data: ScheduleSubmitData) => void | Promise<void>;
   onDelete?: (id: number) => void | Promise<void>;
   members: Member[];
@@ -112,6 +115,8 @@ interface ScheduleDialogProps {
 
 export const ScheduleDialog = ({
   isAdmin = false,
+  inputMode = DEFAULT_SCHEDULE_INPUT_MODE,
+  inputModeLoading = false,
   onSubmit,
   onDelete,
   members,
@@ -126,6 +131,10 @@ export const ScheduleDialog = ({
   const setIsOpen = setControlledOpen ?? setInternalOpen;
   const [step, setStep] = useState(1);
   const stepContent = useRef<HTMLDivElement>(null);
+  const memberControl = useRef<HTMLButtonElement>(null);
+  const singleSaveButton = useRef<HTMLButtonElement>(null);
+  // React may receive a second submit before the busy buttons render.
+  const submissionInFlight = useRef(false);
 
   const [memberUid, setMemberUid] = useState<number | "">("");
   const [isCalendarOpen, setIsCalendarOpen] = useState(false);
@@ -163,8 +172,17 @@ export const ScheduleDialog = ({
   // Keep the form layout stable while Radix plays the closing animation.
   const [isEditMode, setIsEditMode] = useState(Boolean(schedule));
   if (isOpen && isEditMode !== Boolean(schedule)) setIsEditMode(Boolean(schedule));
+  // An add session keeps the first resolved preference through editing and closing.
+  const [opening, setOpening] = useState({ isOpen, inputMode, waitingForMode: inputModeLoading });
+  if (isOpen !== opening.isOpen) {
+    setOpening(isOpen ? { isOpen, inputMode, waitingForMode: inputModeLoading } : { ...opening, isOpen });
+  } else if (isOpen && opening.waitingForMode && !inputModeLoading) {
+    setOpening({ isOpen, inputMode, waitingForMode: false });
+  }
+  const isLoadingAdd = !isEditMode && opening.waitingForMode;
+  const isSingleAdd = !isEditMode && opening.inputMode === "single";
+  const isReviewing = step === 4;
   const isBusy = isSubmitting || isImpactChecking;
-  const hasMemberError = hasAttemptedSubmit && memberUid === "";
   const isExclusiveStatus = (nextStatus: ScheduleStatus) =>
     EXCLUSIVE_STATUSES.includes(nextStatus);
   const selectedMember = members.find(member => member.uid === memberUid);
@@ -173,6 +191,11 @@ export const ScheduleDialog = ({
   const isPolicyException = !activeOnDate(selectedMember, format(date, "yyyy-MM-dd")) ||
     Boolean(schedule && !activeOnDate(originalMember, schedule.date));
   const canEdit = isAdmin || !isPolicyException;
+  let memberError = "";
+  if (hasAttemptedSubmit) {
+    if (memberUid === "") memberError = "멤버를 선택해주세요.";
+    else if (isSingleAdd && !canEdit) memberError = "선택한 날짜에 일정을 추가할 수 있는 멤버를 선택해주세요.";
+  }
   const availableMembers = members.filter(member => isAdmin || activeOnDate(member, format(date, "yyyy-MM-dd")));
   const canSubmit = memberUid !== "" && canEdit && !isBusy;
   const currentTimeValue = `${startHour}:${startMinute}`;
@@ -280,11 +303,17 @@ export const ScheduleDialog = ({
   }, [schedule, isOpen, initialDate, initialMemberUid]);
 
   useEffect(() => {
-    if (isOpen && !isEditMode) {
+    if (isOpen && !isEditMode && !isLoadingAdd) {
+      if (isSingleAdd) {
+        // Return to the start of the scrollable body after each screen change.
+        stepContent.current?.parentElement?.scrollTo?.({ top: 0 });
+        stepContent.current?.focus({ preventScroll: true });
+        return;
+      }
       stepContent.current?.focus();
       stepContent.current?.scrollIntoView?.({ block: "nearest" });
     }
-  }, [step, isOpen, isEditMode]);
+  }, [step, isOpen, isEditMode, isLoadingAdd, isSingleAdd]);
 
   const createSubmitData = (): ScheduleSubmitData | null => {
     if (memberUid === "") return null;
@@ -331,7 +360,7 @@ export const ScheduleDialog = ({
   };
 
   const handleSubmit = async () => {
-    if (isBusy || !canEdit) return;
+    if (submissionInFlight.current || isBusy || impactConfirmOpen || !canEdit) return;
 
     setHasAttemptedSubmit(true);
     if (memberUid === "") {
@@ -341,31 +370,41 @@ export const ScheduleDialog = ({
     const submitData = createSubmitData();
     if (!submitData) return;
 
+    submissionInFlight.current = true;
     setFormError("");
     setIsImpactChecking(true);
-    let conflicts: ScheduleItem[];
     try {
-      conflicts = await findConflicts(submitData);
-    } catch (error) {
-      console.error("Failed to check schedule conflicts", error);
-      setFormError("기존 일정의 영향을 확인하지 못했습니다. 입력 내용은 유지됩니다. 다시 조회해주세요.");
-      return;
+      let conflicts: ScheduleItem[];
+      try {
+        conflicts = await findConflicts(submitData);
+      } catch (error) {
+        console.error("Failed to check schedule conflicts", error);
+        setFormError("기존 일정의 영향을 확인하지 못했습니다. 입력 내용은 유지됩니다. 다시 조회해주세요.");
+        return;
+      } finally {
+        setIsImpactChecking(false);
+      }
+      if (conflicts.length > 0 || isExclusiveStatus(submitData.status)) {
+        setPendingSubmitData(submitData);
+        setImpactSchedules(conflicts);
+        setImpactConfirmOpen(true);
+        return;
+      }
+      await submitSchedule(submitData);
     } finally {
-      setIsImpactChecking(false);
+      submissionInFlight.current = false;
     }
-    if (conflicts.length > 0 || isExclusiveStatus(submitData.status)) {
-      setPendingSubmitData(submitData);
-      setImpactSchedules(conflicts);
-      setImpactConfirmOpen(true);
-      return;
-    }
-    await submitSchedule(submitData);
   };
 
   const onConfirmImpactSubmit = async () => {
-    if (!pendingSubmitData || isBusy) return;
+    if (!pendingSubmitData || isBusy || submissionInFlight.current) return;
+    submissionInFlight.current = true;
     setImpactConfirmOpen(false);
-    await submitSchedule(pendingSubmitData);
+    try {
+      await submitSchedule(pendingSubmitData);
+    } finally {
+      submissionInFlight.current = false;
+    }
   };
 
   const handleDelete = () => {
@@ -396,15 +435,21 @@ export const ScheduleDialog = ({
   };
 
   const handleDialogOpenChange = async (nextOpen: boolean) => {
-    if (isBusy || (!nextOpen && !await canDiscard())) return;
+    if (isBusy || submissionInFlight.current || (!nextOpen && !await canDiscard())) return;
     setIsOpen(nextOpen);
   };
 
   const changeStep = (next: number) => {
-    if (isBusy) return;
+    if (isBusy || submissionInFlight.current) return;
     if (next > step) {
       setHasAttemptedSubmit(true);
-      if (!canSubmit) return;
+      if (!canSubmit) {
+        if (isSingleAdd) {
+          memberControl.current?.focus({ preventScroll: true });
+          memberControl.current?.scrollIntoView?.({ block: "center" });
+        }
+        return;
+      }
     }
     setFormError("");
     setIsCalendarOpen(false);
@@ -412,7 +457,7 @@ export const ScheduleDialog = ({
   };
   const handleFormSubmit = (event: React.FormEvent) => {
     event.preventDefault();
-    if (!isEditMode && step < 4) changeStep(step + 1);
+    if (!isEditMode && !isReviewing) changeStep(isSingleAdd ? 4 : step + 1);
     else void handleSubmit();
   };
 
@@ -446,7 +491,14 @@ export const ScheduleDialog = ({
           value={memberUid.toString()}
           onValueChange={(value) => setMemberUid(Number(value))}
         >
-          <SelectTrigger className="w-full min-w-0 data-[size=default]:h-11 sm:data-[size=default]:h-9" id="schedule-member" aria-required="true" aria-invalid={hasMemberError} aria-describedby={hasMemberError ? "schedule-member-error" : undefined}>
+          <SelectTrigger
+            ref={memberControl}
+            className="w-full min-w-0 data-[size=default]:h-11 sm:data-[size=default]:h-9"
+            id="schedule-member"
+            aria-required="true"
+            aria-invalid={Boolean(memberError)}
+            aria-describedby={memberError ? "schedule-member-error" : undefined}
+          >
             <SelectValue placeholder="멤버 선택" />
           </SelectTrigger>
           <SelectContent>
@@ -462,7 +514,7 @@ export const ScheduleDialog = ({
             </SelectGroup>
           </SelectContent>
         </Select>
-        <FieldError id="schedule-member-error">{hasMemberError ? "멤버를 선택해주세요." : null}</FieldError>
+        <FieldError id="schedule-member-error">{memberError}</FieldError>
       </Field>
       <Field className="gap-2">
         <FieldLabel htmlFor="date">날짜</FieldLabel>
@@ -597,7 +649,16 @@ export const ScheduleDialog = ({
             </div>
           </div>
         </Field>
-  ) : !isEditMode ? <Field className="gap-2"><FieldLabel>방송 시간</FieldLabel><p className="rounded-md border border-border bg-muted/40 px-3 py-3 text-sm text-muted-foreground">해당 없음</p></Field> : null;
+  ) : !isEditMode && !isSingleAdd ? <Field className="gap-2"><FieldLabel>방송 시간</FieldLabel><p className="rounded-md border border-border bg-muted/40 px-3 py-3 text-sm text-muted-foreground">해당 없음</p></Field> : null;
+  const reviewSummary = (
+    <section aria-label="저장할 일정" className="space-y-4">
+      <dl className="grid grid-cols-2 gap-4">
+        <div><dt className="text-xs text-muted-foreground">멤버</dt><dd className="mt-1 text-sm font-medium">{selectedMember?.name ?? ("UID " + memberUid)}</dd></div>
+        <div><dt className="text-xs text-muted-foreground">날짜</dt><dd className="mt-1 text-sm font-medium">{format(date, "yyyy-MM-dd")}</dd></div>
+      </dl>
+      <SchedulePreviewCard status={status} title={title} startTime={isTimeUndecided ? null : currentTimeValue} mainColor={selectedMember?.main_color} />
+    </section>
+  );
   const errorNotice = formError && (
     <div role="alert" className="rounded-lg border border-destructive/40 p-3 text-sm text-destructive space-y-2">
       <p>{formError}</p>
@@ -637,14 +698,63 @@ export const ScheduleDialog = ({
 
   return (
     <Dialog open={isOpen} onOpenChange={handleDialogOpenChange}>
-      <DialogContent closeLabel="닫기" className={cn("overflow-y-auto", isEditMode ? "max-h-[calc(100dvh-2rem)] gap-4 p-4 sm:max-w-xl sm:p-5" : "w-[calc(100vw-1rem)] max-h-[calc(100dvh-1rem)] gap-3 p-3 sm:max-w-2xl sm:p-4")}>
+      <DialogContent closeLabel="닫기" className={cn(
+        isEditMode ? "max-h-[calc(100dvh-2rem)] gap-4 p-4 sm:max-w-xl sm:p-5" : "w-[calc(100vw-1rem)] max-h-[calc(100dvh-1rem)] gap-3 p-3 sm:max-w-2xl sm:p-4",
+        isSingleAdd && !isLoadingAdd ? "grid-rows-[auto_minmax(0,1fr)] overflow-hidden" : "overflow-y-auto",
+      )}>
         <DialogHeader className="text-left pr-6">
           <DialogTitle>{isEditMode ? "스케쥴 수정" : "스케쥴 추가"}</DialogTitle>
           <DialogDescription className="sr-only">{dialogDescription}</DialogDescription>
         </DialogHeader>
-        {policyNotice}
-        <form onSubmit={handleFormSubmit} aria-busy={isBusy}>
+        {!isLoadingAdd && !isSingleAdd && policyNotice}
+        {isLoadingAdd ? <>
+          <p role="status" className="px-1 text-sm text-muted-foreground">일정 추가 방식을 불러오는 중…</p>
+          <DialogFooter className="flex-row justify-end">
+            <Button type="button" variant="outline" className="h-11 sm:h-9" onClick={() => void handleDialogOpenChange(false)}>
+              취소
+            </Button>
+          </DialogFooter>
+        </> :
+        <form onSubmit={handleFormSubmit} aria-busy={isBusy} className={isSingleAdd ? "flex min-h-0 flex-col" : undefined}>
           {isEditMode ? <FieldGroup className="gap-4">{basicFields}{contentFields}{timeFields}{errorNotice}{editFooter}</FieldGroup> :
+            isSingleAdd ? <>
+              <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+                <div
+                  ref={stepContent}
+                  tabIndex={-1}
+                  role="group"
+                  aria-label={isReviewing ? "저장 확인" : "일정 정보 입력"}
+                  className="space-y-3 px-1 pt-1 pb-4 outline-none"
+                >
+                  {policyNotice}
+                  {isReviewing ? reviewSummary : (
+                    <FieldGroup className="gap-4">{basicFields}{contentFields}{timeFields}</FieldGroup>
+                  )}
+                </div>
+              </div>
+              <div className="shrink-0 space-y-3 border-t pt-3">
+                {errorNotice}
+                <DialogFooter className="flex-row justify-end">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="h-11 flex-1 sm:h-9 sm:flex-none"
+                    disabled={isBusy}
+                    onClick={isReviewing ? () => changeStep(1) : () => void handleDialogOpenChange(false)}
+                  >
+                    {isReviewing ? "입력 수정" : "취소"}
+                  </Button>
+                  <Button
+                    ref={isReviewing ? singleSaveButton : undefined}
+                    type="submit"
+                    className="h-11 flex-[2] sm:h-9 sm:flex-none"
+                    disabled={isReviewing ? !canSubmit : isBusy}
+                  >
+                    {isReviewing ? submitLabel : "저장 내용 확인"}
+                  </Button>
+                </DialogFooter>
+              </div>
+            </> :
             <Stepper currentStep={step} onStepChange={changeStep} onFinalStepCompleted={() => void handleSubmit()}
               stepNavigationLabel="스케쥴 추가 단계" stepLabels={["기본 정보", "일정 내용", "방송 시간", "저장 확인"]}
               allowStepClick={next => next <= step} disableStepIndicators={isBusy}
@@ -664,17 +774,11 @@ export const ScheduleDialog = ({
               </Step>
               <Step>
                 <div ref={stepContent} tabIndex={-1} role="group" aria-label="저장 확인" className="pb-6 outline-none">
-                <section aria-label="저장할 일정" className="space-y-4">
-                  <dl className="grid grid-cols-2 gap-4">
-                    <div><dt className="text-xs text-muted-foreground">멤버</dt><dd className="mt-1 text-sm font-medium">{selectedMember?.name ?? ("UID " + memberUid)}</dd></div>
-                    <div><dt className="text-xs text-muted-foreground">날짜</dt><dd className="mt-1 text-sm font-medium">{format(date, "yyyy-MM-dd")}</dd></div>
-                  </dl>
-                  <SchedulePreviewCard status={status} title={title} startTime={isTimeUndecided ? null : currentTimeValue} mainColor={selectedMember?.main_color} />
-                </section>
+                  {reviewSummary}
                 </div>
               </Step>
             </Stepper>}
-        </form>
+        </form>}
       </DialogContent>
 
       <AlertDialog open={alertOpen} onOpenChange={setAlertOpen}>
@@ -693,6 +797,7 @@ export const ScheduleDialog = ({
 
       <ConfirmActionDialog open={impactConfirmOpen}
         onOpenChange={(open) => { setImpactConfirmOpen(open); if (!open) setPendingSubmitData(null); }}
+        restoreFocusTo={singleSaveButton.current}
         title={impactSchedules.length ? `기존 일정 ${impactSchedules.length}건 삭제 확인` : "스케쥴 저장 확인"}
         confirmLabel={impactSchedules.length ? "삭제 후 저장" : `${impactStatus ?? "일정"} 저장`}
         destructive={impactSchedules.length > 0} isProcessing={isSubmitting}

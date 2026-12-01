@@ -49,3 +49,5 @@ export {
 export { ScheduleDialog } from "./ui/schedule-dialog";
 
 export { ScheduleAddMenu } from "./ui/schedule-add-menu";
+export { ScheduleInputModeProvider } from "./queries/schedule-input-mode-provider";
+export { useScheduleInputModePreference } from "./queries/schedule-input-mode-context";

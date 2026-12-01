@@ -1,6 +1,6 @@
 import { format } from "date-fns";
 import { useSiteContentDate } from "@/features/site-content";
-import { ScheduleDialog } from "@/features/schedules";
+import { ScheduleDialog, useScheduleInputModePreference } from "@/features/schedules";
 import { WeeklyGridSkeleton } from "./components/weekly-grid-skeleton";
 import {
   AlertDialog,
@@ -18,6 +18,7 @@ import { NoticeBanner } from "@/features/notices";
 import { ScheduleUpdatedAt } from "../components/schedule-updated-at";
 
 export const WeeklySchedule = ({ isAdmin = false }: { isAdmin?: boolean }) => {
+  const inputModePreference = useScheduleInputModePreference();
   const {
     currentDate,
     updatedAt,
@@ -90,6 +91,8 @@ export const WeeklySchedule = ({ isAdmin = false }: { isAdmin?: boolean }) => {
 
       {/* Edit Dialog */}
       <ScheduleDialog
+        inputMode={inputModePreference?.mode}
+        inputModeLoading={inputModePreference?.reading}
         isAdmin={isAdmin}
         open={isEditDialogOpen}
         onOpenChange={(open) => {

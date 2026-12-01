@@ -4,13 +4,15 @@ import { workerRouteManifest, workerRouteRegistry } from "./routes";
 
 const env = {} as Env;
 // Independent security/cache contracts, grouped to avoid a second route registry.
-it("keeps unsupported methods on private multiview routes uncacheable", async () => {
-  const response = await workerRouteRegistry.dispatch(new Request("https://example.com/api/multiview/me/channels", { method: "PATCH" }), env);
+it.each(["/api/multiview/me/channels", "/api/schedules/me/input-mode"])("keeps unsupported methods on %s uncacheable", async (path) => {
+  const response = await workerRouteRegistry.dispatch(new Request(`https://example.com${path}`, { method: "PATCH" }), env);
   expect(response?.status).toBe(405);
   expect(response?.headers.get("Cache-Control")).toBe("no-store");
   expect(response?.headers.get("Vary")).toBe("Authorization, Cookie");
 });
 const expectedPolicies = [
+  { method: "GET", auth: "member-policy", successStatus: 200, cache: "no-store", paths: ["/api/schedules/me/input-mode"] },
+  { method: "PUT", auth: "member-policy", successStatus: 200, cache: "no-store", paths: ["/api/schedules/me/input-mode"] },
   {method:"GET",auth:"member-policy",successStatus:200,cache:"no-store",paths:["/api/schedules/image-import/context","/api/schedules/image-import/result"]},
   {method:"POST",auth:"member-policy",successStatus:200,cache:"no-store",paths:["/api/schedules/image-import/apply"]},
   {method:"POST",auth:"member-policy",successStatus:200,cache:"no-store",paths:["/api/schedules/image-import/analyze"]},

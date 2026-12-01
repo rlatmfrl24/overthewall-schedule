@@ -10,6 +10,7 @@ import {
   deleteSchedule,
   ScheduleDialog,
   ScheduleAddMenu,
+  useScheduleInputModePreference,
   type ScheduleItem,
   type ScheduleStatus,
 } from "@/features/schedules";
@@ -93,6 +94,7 @@ export const DailySchedule = ({
 }: DailyScheduleProps) => {
   const queryClient = useQueryClient();
   const scheduleSave = useScheduleSaveFeedback();
+  const inputModePreference = useScheduleInputModePreference();
   const [editingSchedule, setEditingSchedule] = useState<ScheduleItem | null>(
     null,
   );
@@ -837,6 +839,8 @@ export const DailySchedule = ({
 
       {/* Edit Dialog */}
       <ScheduleDialog
+        inputMode={inputModePreference?.mode}
+        inputModeLoading={inputModePreference?.reading}
         isAdmin={isAdmin}
         open={isEditDialogOpen}
         onOpenChange={(open) => {
