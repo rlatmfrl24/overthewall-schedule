@@ -142,6 +142,16 @@ describe("schedule HTTP boundary", () => {
         actorId: "admin",
         actorName: "Admin User",
       }),
+      [],
     );
+  });
+
+  it("충돌 확인 값이 잘못되면 저장하기 전에 거절한다", async () => {
+    const draft = { member_uid: 1, date: "2026-02-13", status: "방송" };
+    for (const confirmedConflicts of [null, [1], [[7, "휴방", null, null], [7, "휴방", null, null]]]) {
+      const response = await handleScheduleRequest(makeSaveRequest({ ...draft, confirmedConflicts }), env);
+      expect(response.status).toBe(400);
+    }
+    expect(repositoryMocks.save).not.toHaveBeenCalled();
   });
 });

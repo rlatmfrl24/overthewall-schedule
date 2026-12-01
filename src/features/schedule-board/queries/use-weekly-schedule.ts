@@ -13,7 +13,6 @@ import {
 import {
   deleteSchedule,
   type ScheduleItem,
-  type ScheduleStatus,
 } from "@/features/schedules";
 import { useScheduleSaveFeedback } from "./use-schedule-save-feedback";
 import { useScheduleBoard } from "./use-schedule-board";
@@ -52,19 +51,6 @@ export function useWeeklySchedule() {
   const nextWeek = () => setCurrentDate((prev) => addWeeks(prev, 1));
   const prevWeek = () => setCurrentDate((prev) => subWeeks(prev, 1));
   const goToday = () => setCurrentDate(new Date());
-
-  const handleSaveSchedule = async (data: {
-    id?: number;
-    member_uid: number;
-    date: Date;
-    start_time: string | null;
-    title: string;
-    status: ScheduleStatus;
-  }) => {
-    await scheduleSave.save(data);
-    setIsEditDialogOpen(false);
-    setEditingSchedule(null);
-  };
 
   const handleDeleteSchedule = async (id: number) => {
     try {
@@ -117,7 +103,6 @@ export function useWeeklySchedule() {
     nextWeek,
     prevWeek,
     goToday,
-    handleSaveSchedule,
     handleDeleteSchedule,
     openAddDialog,
     openEditDialog,

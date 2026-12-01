@@ -30,6 +30,12 @@ import {
 import { Button } from "@/shared/ui/button";
 import { Skeleton } from "@/shared/ui/skeleton";
 import {
+  offScheduleBadgeClassName,
+  offScheduleCardClassName,
+  offScheduleSecondaryTextClassName,
+  scheduleEditFocusClassName,
+} from "../components/schedule-status-styles";
+import {
   buildScheduleBoardModel,
   buildNoScheduleMemberEntries,
   formatScheduleTime,
@@ -63,7 +69,7 @@ const sideGroupMeta: Record<
   guerrilla: {
     title: "게릴라 예정",
     icon: Zap,
-    className: "text-amber-700 bg-amber-50 border-amber-200 dark:text-amber-200 dark:bg-amber-950/30 dark:border-amber-900/60",
+    className: "schedule-guerrilla-badge",
     emptyText: "게릴라 일정 없음",
   },
   undecided: {
@@ -75,7 +81,7 @@ const sideGroupMeta: Record<
   off: {
     title: "휴방",
     icon: Moon,
-    className: "text-zinc-700 bg-zinc-50 border-zinc-200 dark:text-zinc-200 dark:bg-zinc-900/40 dark:border-zinc-800",
+    className: offScheduleBadgeClassName,
     emptyText: "휴방 멤버 없음",
   },
 };
@@ -222,7 +228,10 @@ const ScheduleBoardRow = ({
       tabIndex={0}
       onClick={() => onScheduleClick(schedule)}
       onKeyDown={handleRowKeyDown}
-      className="group grid min-h-[74px] w-full grid-cols-1 items-stretch bg-card text-left transition-colors hover:bg-muted/30 lg:grid-cols-[92px_minmax(220px,0.95fr)_minmax(320px,2.5fr)_88px_48px]"
+      className={cn(
+        "group grid min-h-[74px] w-full grid-cols-1 items-stretch bg-card text-left transition-colors last:rounded-b-lg hover:bg-muted/30 lg:grid-cols-[92px_minmax(220px,0.95fr)_minmax(320px,2.5fr)_88px_48px]",
+        scheduleEditFocusClassName,
+      )}
       aria-label={`${time} ${member.name} ${title}`}
     >
       <div className="flex items-center gap-3 border-b border-border/70 bg-muted/25 px-4 py-3 lg:justify-center lg:border-b-0 lg:border-r">
@@ -322,15 +331,13 @@ const StatusPill = ({
         ? {
             label: "게릴라",
             icon: Flame,
-            className:
-              "border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-900/70 dark:bg-amber-950/40 dark:text-amber-200",
+            className: "schedule-guerrilla-badge",
           }
         : schedule.status === "휴방"
           ? {
               label: "휴방",
               icon: Ban,
-              className:
-                "border-zinc-200 bg-zinc-50 text-zinc-700 dark:border-zinc-800 dark:bg-zinc-900/50 dark:text-zinc-200",
+              className: offScheduleBadgeClassName,
             }
           : schedule.status === "미정" || !formatScheduleTime(schedule.start_time)
             ? {
@@ -420,7 +427,12 @@ const SideGroup = ({
   const Icon = meta.icon;
 
   return (
-    <section className="overflow-hidden rounded-lg border border-border bg-card shadow-sm">
+    <section className={cn(
+      "overflow-hidden rounded-lg border shadow-sm",
+      groupKey === "off"
+        ? [offScheduleCardClassName, offScheduleSecondaryTextClassName]
+        : "border-border bg-card text-muted-foreground",
+    )}>
       <div className="flex min-h-12 items-center justify-between border-b border-border bg-muted/25 px-4">
         <div className="flex min-w-0 items-center gap-2">
           <span
@@ -434,7 +446,7 @@ const SideGroup = ({
           <h3 className="truncate text-sm font-black text-foreground">
             {meta.title}
           </h3>
-          <span className="rounded-md bg-muted px-1.5 py-0.5 text-xs font-black text-muted-foreground tabular-nums">
+          <span className="rounded-md bg-muted px-1.5 py-0.5 text-xs font-black tabular-nums">
             {items.length}
           </span>
         </div>
@@ -456,7 +468,7 @@ const SideGroup = ({
           })}
         </div>
       ) : (
-        <p className="px-4 py-5 text-sm font-medium text-muted-foreground">
+        <p className="px-4 py-5 text-sm font-medium">
           {meta.emptyText}
         </p>
       )}
@@ -474,15 +486,22 @@ const SideScheduleItem = ({
   onScheduleClick: (schedule: ScheduleItem) => void;
 }) => {
   const title = getScheduleDisplayTitle(entry.schedule);
-  const mainColor = member.main_color || "#14b8a6";
+  const isOff = entry.schedule.status === "휴방";
   const time = formatScheduleTime(entry.schedule.start_time);
+  const accessibleLabel = isOff
+    ? [member.name, "휴방", title, time].filter(Boolean).join(" ")
+    : `${member.name} ${title}`;
 
   return (
     <button
       type="button"
       onClick={() => onScheduleClick(entry.schedule)}
-      className="grid w-full grid-cols-[40px_minmax(0,1fr)_auto] items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-muted/30"
-      aria-label={`${member.name} ${title}`}
+      className={cn(
+        "grid w-full grid-cols-[40px_minmax(0,1fr)_auto] items-center gap-3 px-4 py-3 text-left transition-colors last:rounded-b-lg",
+        scheduleEditFocusClassName,
+        isOff ? "hover:bg-card" : "hover:bg-muted/30",
+      )}
+      aria-label={accessibleLabel}
     >
       <AuthenticatedImage protectedImage={false} showPlaceholder
         src={`/profile/${member.code}.webp`}
@@ -500,18 +519,35 @@ const SideScheduleItem = ({
             </span>
           )}
         </div>
-        <p className="mt-0.5 whitespace-normal break-words text-xs font-medium text-muted-foreground">
+        <p className="mt-0.5 whitespace-normal break-words text-xs font-medium">
           {title}
         </p>
       </div>
       <div className="flex flex-col items-end gap-1">
-        <span
-          className="h-1.5 w-8 rounded-full"
-          style={{ backgroundColor: mainColor }}
-        />
-        <span className="text-xs font-bold text-muted-foreground tabular-nums">
-          {time ?? entry.schedule.status}
-        </span>
+        {isOff ? (
+          <>
+            <StatusPill schedule={entry.schedule} isLive={false} />
+            {time && (
+              <span className="text-xs font-bold tabular-nums">
+                {time}
+              </span>
+            )}
+          </>
+        ) : (
+          <>
+            <span
+              className="h-1.5 w-8 rounded-full"
+              style={{ backgroundColor: member.main_color || "#14b8a6" }}
+            />
+            {entry.schedule.status === "게릴라" && !time ? (
+              <StatusPill schedule={entry.schedule} isLive={false} />
+            ) : (
+              <span className="text-xs font-bold text-muted-foreground tabular-nums">
+                {time ?? entry.schedule.status}
+              </span>
+            )}
+          </>
+        )}
       </div>
     </button>
   );

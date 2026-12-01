@@ -1,13 +1,19 @@
 import type { ApplyScheduleImageGroup } from "../../../../contracts/schedule-image-import";
 import { imageContext, imageResult, applyImageGroup } from "./d1-schedule-image-apply";
-import type { SaveScheduleResult } from "../../../../contracts/schedules";
-import { NON_BROADCAST_SCHEDULE_STATUSES } from "../../../../contracts/schedules";
+import {
+  NON_BROADCAST_SCHEDULE_STATUSES,
+  SCHEDULE_SAVE_CONFLICT,
+  type SaveScheduleResult,
+  type ScheduleConflictSnapshot,
+} from "../../../../contracts/schedules";
 import type {
   ScheduleActor,
   ScheduleWriteInput,
 } from "../domain/schedule";
 import type { ScheduleWriteRepository } from "../application/ports/schedule-write-repository";
+import { ScheduleSaveConflict } from "../application/save-schedule";
 import type { SiteId } from "@contracts/site-definition";
+import { publicationHiddenSql } from "../../content-access";
 import { scheduleWriteRestriction } from "./public-schedule-write-policy";
 
 type ScheduleIdRow = { id: number };
@@ -180,10 +186,91 @@ export class D1ScheduleWriteRepository implements ScheduleWriteRepository {
     return statements;
   }
 
-  async saveWithConflictResolution(input: ScheduleWriteInput, actor: ScheduleActor): Promise<SaveScheduleResult> {
-    const results = await this.batch(this.prepareSave(input, actor), input, actor);
+  private guardConfirmedConflicts(input: ScheduleWriteInput, confirmed: readonly ScheduleConflictSnapshot[]) {
+    const predicate = conflictPredicate(input);
+    const visible = `content_access = 'normal' AND NOT (${publicationHiddenSql("schedules", "schedules", this.siteId)})`;
+    return this.db.prepare(`
+      WITH actual AS (
+        SELECT id, status, start_time, title, (${visible}) AS visible FROM schedules WHERE ${predicate.sql}
+      ), confirmed AS (
+        SELECT json_extract(value, '$[0]') AS id, json_extract(value, '$[1]') AS status,
+          json_extract(value, '$[2]') AS start_time, json_extract(value, '$[3]') AS title
+        FROM json_each(?)
+      )
+      SELECT CASE
+        WHEN EXISTS(SELECT 1 FROM actual WHERE NOT visible)
+          OR EXISTS(SELECT 1 FROM schedules WHERE id = ? AND NOT (${visible}))
+          THEN json_extract('[]', 'schedule_save_inaccessible')
+        WHEN (SELECT count(*) FROM actual) <> (SELECT count(*) FROM confirmed)
+          OR EXISTS(
+            SELECT 1 FROM actual a LEFT JOIN confirmed c ON c.id = a.id
+            WHERE c.id IS NULL OR a.status IS NOT c.status OR a.start_time IS NOT c.start_time OR a.title IS NOT c.title
+          )
+          OR (? IS NOT NULL AND NOT EXISTS(SELECT 1 FROM schedules WHERE id = ?))
+          THEN json_extract('[]', 'schedule_save_impact_changed')
+        ELSE 1 END
+    `).bind(...predicate.bindings, JSON.stringify(confirmed), input.id, input.id, input.id);
+  }
+
+  async saveWithConflictResolution(
+    input: ScheduleWriteInput,
+    actor: ScheduleActor,
+    confirmed: readonly ScheduleConflictSnapshot[] = [],
+  ): Promise<SaveScheduleResult> {
+    const action = input.status === "미정" ? "delete_conflicts" : input.id !== null ? "update" : "create";
+    const statements = [this.guardConfirmedConflicts(input, confirmed), ...this.prepareSave(input, actor)];
+
+    const key = actor.requestId;
+    const actorKey = actor.actorId ? `user:${actor.actorId}` : "guest";
+    const requestHash = key
+      ? Array.from(new Uint8Array(await crypto.subtle.digest(
+        "SHA-256",
+        new TextEncoder().encode(JSON.stringify([input, confirmed])),
+      )), byte => byte.toString(16).padStart(2, "0")).join("")
+      : null;
+    const readReceipt = async () => {
+      if (!key) return null;
+      const receipt = await this.db.prepare(`
+        SELECT request_hash, result_json FROM schedule_save_receipts WHERE actor_key = ? AND request_key = ?
+      `).bind(actorKey, key).first<{ request_hash: string; result_json: string }>();
+      if (!receipt) return null;
+      if (receipt.request_hash !== requestHash) {
+        throw new ScheduleSaveConflict(SCHEDULE_SAVE_CONFLICT.requestReused, "이미 사용한 저장 요청입니다. 입력 내용을 확인한 뒤 다시 저장해주세요.");
+      }
+      return JSON.parse(receipt.result_json) as SaveScheduleResult;
+    };
+    if (key) {
+      const previous = await readReceipt();
+      if (previous) return previous;
+      // The create audit row is the last insert and records the newly allocated schedule ID.
+      const resultId = action === "create" ? "(SELECT schedule_id FROM update_logs WHERE id = last_insert_rowid())" : "?";
+      statements.push(this.db.prepare(`
+        INSERT INTO schedule_save_receipts (actor_key, request_key, request_hash, result_json)
+        VALUES (?, ?, ?, json_object('success', json('true'), 'action', ?, 'scheduleId', ${resultId}, 'deletedIds', json(?)))
+      `).bind(
+        actorKey, key, requestHash, action,
+        ...(action === "create" ? [] : [action === "update" ? input.id : null]),
+        JSON.stringify(confirmed.map(([id]) => id)),
+      ));
+    }
+    let results: D1Result[];
+    try {
+      const [, ...written] = await this.batch(statements, input, actor);
+      results = written;
+    } catch (error) {
+      // A concurrent delivery may have committed before this batch checked the conflict set or inserted its receipt.
+      const previous = await readReceipt();
+      if (previous) return previous;
+      if (error instanceof Error && error.message.includes("schedule_save_inaccessible")) {
+        throw new ScheduleSaveConflict(SCHEDULE_SAVE_CONFLICT.inaccessible, "확인할 수 없는 일정이 있어 저장하지 못했습니다.");
+      }
+      if (error instanceof Error && error.message.includes("schedule_save_impact_changed")) {
+        throw new ScheduleSaveConflict(SCHEDULE_SAVE_CONFLICT.changed, "기존 일정이 바뀌었습니다. 삭제 대상을 다시 확인해주세요.");
+      }
+      throw error;
+    }
     const scheduleId = input.status === "미정" ? null : input.id ?? Number(results[3].meta.last_row_id);
-    return { success:true, action: input.status === "미정" ? "delete_conflicts" : input.id !== null ? "update" : "create",
+    return { success:true, action,
       scheduleId: scheduleId !== null && Number.isSafeInteger(scheduleId) ? scheduleId : null,
       deletedIds: results[0].results.map(row => (row as ScheduleIdRow).id) };
   }

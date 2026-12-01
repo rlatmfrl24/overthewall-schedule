@@ -7,8 +7,10 @@ import type { Member } from "@/features/members";
 import { site } from "@/shared/config/site";
 import { DEFAULT_SCHEDULE_INPUT_MODE, type ScheduleInputMode } from "@contracts/schedule-input-mode";
 import { isScheduleMemberActive } from "@contracts/schedule-member-policy";
+import { NON_BROADCAST_SCHEDULE_STATUSES, SCHEDULE_SAVE_CONFLICT } from "@contracts/schedules";
 import { fetchSchedulesByDate } from "../api/schedules";
-import type { ScheduleItem, ScheduleStatus } from "../model/schedule";
+import type { SaveScheduleResult, ScheduleItem, ScheduleStatus } from "../model/schedule";
+import type { SaveScheduleInput } from "../use-cases/save-schedule";
 import {
   Dialog,
   DialogContent,
@@ -50,16 +52,9 @@ import { Input } from "@/shared/ui/input";
 import { Textarea } from "@/shared/ui/textarea";
 import Stepper, { Step } from "@/shared/ui/stepper/Stepper";
 import { SchedulePreviewCard } from "./schedule-preview-card";
-import {getContentWriteMessage} from "@/shared/api/client";
+import { ApiError, getContentWriteMessage } from "@/shared/api/client";
 
-type ScheduleSubmitData = {
-  id?: number;
-  member_uid: number;
-  date: Date;
-  start_time: string | null;
-  title: string;
-  status: ScheduleStatus;
-};
+type ConfirmedSchedule = SaveScheduleInput & Required<Pick<SaveScheduleInput, "confirmedConflicts">>;
 
 type TimeParts = {
   hour: string;
@@ -102,8 +97,8 @@ const QUICK_TIME_PRESET_GROUPS = [
 interface ScheduleDialogProps {
   isAdmin?: boolean;
   inputMode?: ScheduleInputMode;
-  inputModeLoading?: boolean;
-  onSubmit: (data: ScheduleSubmitData) => void | Promise<void>;
+  resolveInputMode?: () => Promise<ScheduleInputMode>;
+  onSubmit: (data: SaveScheduleInput) => Promise<SaveScheduleResult>;
   onDelete?: (id: number) => void | Promise<void>;
   members: Member[];
   initialDate?: Date;
@@ -116,7 +111,7 @@ interface ScheduleDialogProps {
 export const ScheduleDialog = ({
   isAdmin = false,
   inputMode = DEFAULT_SCHEDULE_INPUT_MODE,
-  inputModeLoading = false,
+  resolveInputMode,
   onSubmit,
   onDelete,
   members,
@@ -135,6 +130,8 @@ export const ScheduleDialog = ({
   const singleSaveButton = useRef<HTMLButtonElement>(null);
   // React may receive a second submit before the busy buttons render.
   const submissionInFlight = useRef(false);
+  const [unconfirmedSave, setUnconfirmedSave] = useState<{ formKey: string; data: ConfirmedSchedule } | null>(null);
+  const recoveredScheduleId = useRef<number | undefined>(undefined);
 
   const [memberUid, setMemberUid] = useState<number | "">("");
   const [isCalendarOpen, setIsCalendarOpen] = useState(false);
@@ -164,7 +161,7 @@ export const ScheduleDialog = ({
     minute: string;
   }>>>({});
   const [pendingSubmitData, setPendingSubmitData] =
-    useState<ScheduleSubmitData | null>(null);
+    useState<ConfirmedSchedule | null>(null);
   const [hasAttemptedSubmit, setHasAttemptedSubmit] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isImpactChecking, setIsImpactChecking] = useState(false);
@@ -172,13 +169,27 @@ export const ScheduleDialog = ({
   // Keep the form layout stable while Radix plays the closing animation.
   const [isEditMode, setIsEditMode] = useState(Boolean(schedule));
   if (isOpen && isEditMode !== Boolean(schedule)) setIsEditMode(Boolean(schedule));
-  // An add session keeps the first resolved preference through editing and closing.
-  const [opening, setOpening] = useState({ isOpen, inputMode, waitingForMode: inputModeLoading });
+  // Resolve the account's current mode for each new add, then freeze it for that draft.
+  const [opening, setOpening] = useState({
+    isOpen,
+    inputMode,
+    waitingForMode: isOpen && !schedule && Boolean(resolveInputMode),
+  });
   if (isOpen !== opening.isOpen) {
-    setOpening(isOpen ? { isOpen, inputMode, waitingForMode: inputModeLoading } : { ...opening, isOpen });
-  } else if (isOpen && opening.waitingForMode && !inputModeLoading) {
-    setOpening({ isOpen, inputMode, waitingForMode: false });
+    setOpening(isOpen
+      ? { isOpen, inputMode, waitingForMode: !schedule && Boolean(resolveInputMode) }
+      : { ...opening, isOpen });
   }
+  useEffect(() => {
+    if (!isOpen || isEditMode || !opening.waitingForMode) return;
+    let current = true;
+    const finish = (mode: ScheduleInputMode) => {
+      if (current) setOpening({ isOpen: true, inputMode: mode, waitingForMode: false });
+    };
+    void (resolveInputMode?.() ?? Promise.resolve(DEFAULT_SCHEDULE_INPUT_MODE))
+      .then(finish, () => finish(DEFAULT_SCHEDULE_INPUT_MODE));
+    return () => { current = false; };
+  }, [isOpen, isEditMode, opening.waitingForMode, resolveInputMode]);
   const isLoadingAdd = !isEditMode && opening.waitingForMode;
   const isSingleAdd = !isEditMode && opening.inputMode === "single";
   const isReviewing = step === 4;
@@ -191,13 +202,14 @@ export const ScheduleDialog = ({
   const isPolicyException = !activeOnDate(selectedMember, format(date, "yyyy-MM-dd")) ||
     Boolean(schedule && !activeOnDate(originalMember, schedule.date));
   const canEdit = isAdmin || !isPolicyException;
+  const validMember = memberUid !== "" && (isEditMode || Boolean(selectedMember));
   let memberError = "";
   if (hasAttemptedSubmit) {
     if (memberUid === "") memberError = "멤버를 선택해주세요.";
-    else if (isSingleAdd && !canEdit) memberError = "선택한 날짜에 일정을 추가할 수 있는 멤버를 선택해주세요.";
+    else if (!isEditMode && (!canEdit || !validMember)) memberError = "선택한 날짜에 일정을 추가할 수 있는 멤버를 선택해주세요.";
   }
   const availableMembers = members.filter(member => isAdmin || activeOnDate(member, format(date, "yyyy-MM-dd")));
-  const canSubmit = memberUid !== "" && canEdit && !isBusy;
+  const canSubmit = validMember && canEdit && !isBusy;
   const currentTimeValue = `${startHour}:${startMinute}`;
   const formKey = JSON.stringify([memberUid, format(date, "yyyy-MM-dd"), status, isTimeUndecided, startHour, startMinute, title]);
   const canDiscard = useUnsavedChanges(isOpen && Boolean(formBaseline) && formKey !== formBaseline);
@@ -299,6 +311,8 @@ export const ScheduleDialog = ({
       setFormError("");
       statusDrafts.current = {};
       setIsImpactChecking(false);
+      setUnconfirmedSave(null);
+      recoveredScheduleId.current = undefined;
     }
   }, [schedule, isOpen, initialDate, initialMemberUid]);
 
@@ -315,7 +329,7 @@ export const ScheduleDialog = ({
     }
   }, [step, isOpen, isEditMode, isLoadingAdd, isSingleAdd]);
 
-  const createSubmitData = (): ScheduleSubmitData | null => {
+  const createSubmitData = (): SaveScheduleInput | null => {
     if (memberUid === "") return null;
 
     let finalStartTime: string | null = null;
@@ -324,7 +338,7 @@ export const ScheduleDialog = ({
     }
 
     return {
-      id: schedule?.id,
+      id: recoveredScheduleId.current ?? schedule?.id,
       member_uid: Number(memberUid),
       date,
       status,
@@ -333,47 +347,78 @@ export const ScheduleDialog = ({
     };
   };
 
-  const findConflicts = async (data: ScheduleSubmitData) => {
+  const findConflicts = async (data: SaveScheduleInput) => {
     const existing = await fetchSchedulesByDate(format(data.date, "yyyy-MM-dd"));
     // Match the save endpoint's conflict policy; other broadcasts can coexist.
     return existing.filter((item) =>
-      item.member_uid === data.member_uid && item.id !== data.id &&
-      (data.status !== "방송" || item.status !== "방송")
+      item.member_uid === data.member_uid &&
+      (data.status === "미정" || item.id !== data.id) &&
+      (data.status !== "방송" || NON_BROADCAST_SCHEDULE_STATUSES.some(status => status === item.status))
     );
   };
 
-  const submitSchedule = async (data: ScheduleSubmitData) => {
+  const persistConfirmed = async (data: ConfirmedSchedule, submittedFormKey: string) => {
     setIsSubmitting(true);
     setFormError("");
     try {
-      await Promise.resolve(onSubmit(data));
-      if (!controlledOpen) {
-        setIsOpen(false);
-      }
+      const result = await onSubmit(data);
+      setUnconfirmedSave(null);
+      return result;
     } catch (error) {
       console.error(error);
-      setFormError(getContentWriteMessage(error)??"스케쥴을 저장하지 못했습니다. 입력 내용은 유지됩니다. 연결 상태를 확인한 뒤 다시 저장해주세요.");
+      const uncertain = !(error instanceof ApiError) || error.status >= 500 || [408, 429].includes(error.status);
+      // A lost response may follow a successful commit. Replay the exact confirmed request.
+      const conflict = error instanceof ApiError && Object.values(SCHEDULE_SAVE_CONFLICT).some(code => code === error.code);
+      const rejectedImpact = error instanceof ApiError &&
+        (error.code === SCHEDULE_SAVE_CONFLICT.changed || error.code === SCHEDULE_SAVE_CONFLICT.inaccessible);
+      const awaitingReceipt = uncertain || (data === unconfirmedSave?.data && !rejectedImpact);
+      setUnconfirmedSave(awaitingReceipt ? { formKey: submittedFormKey, data } : null);
+      setFormError(conflict ? error.message : getContentWriteMessage(error) ?? (awaitingReceipt
+        ? "스케쥴 저장 결과를 확인하지 못했습니다. 입력 내용은 유지됩니다. 같은 요청을 다시 확인해주세요."
+        : "스케쥴을 저장하지 못했습니다. 입력 내용은 유지됩니다."));
     } finally {
       setIsSubmitting(false);
       setPendingSubmitData(null);
     }
   };
 
-  const handleSubmit = async () => {
-    if (submissionInFlight.current || isBusy || impactConfirmOpen || !canEdit) return;
+  const submitSchedule = async (data: ConfirmedSchedule) => {
+    if (await persistConfirmed(data, formKey)) setIsOpen(false);
+  };
+
+  const handleSubmit = async (confirmedRecovery = false) => {
+    if (submissionInFlight.current || isBusy || (impactConfirmOpen && !confirmedRecovery) || !canSubmit) return;
 
     setHasAttemptedSubmit(true);
-    if (memberUid === "") {
-      return;
-    }
-
     const submitData = createSubmitData();
     if (!submitData) return;
 
     submissionInFlight.current = true;
     setFormError("");
-    setIsImpactChecking(true);
     try {
+      if (unconfirmedSave) {
+        if (unconfirmedSave.formKey === formKey) {
+          await submitSchedule(unconfirmedSave.data);
+          return;
+        }
+        if (unconfirmedSave.data.confirmedConflicts.length > 0 && !confirmedRecovery) {
+          setPendingSubmitData(unconfirmedSave.data);
+          setImpactConfirmOpen(true);
+          return;
+        }
+        // Resolve the original request before calculating the edited draft's deletion impact.
+        const recovered = await persistConfirmed(unconfirmedSave.data, unconfirmedSave.formKey);
+        if (!recovered) return;
+        const id = recovered.scheduleId ?? unconfirmedSave.data.id;
+        if (id == null) {
+          setUnconfirmedSave(unconfirmedSave);
+          setFormError("기존 저장 결과에서 일정 번호를 확인하지 못했습니다. 일정표를 다시 확인해주세요.");
+          return;
+        }
+        recoveredScheduleId.current = id;
+        submitData.id = id;
+      }
+      setIsImpactChecking(true);
       let conflicts: ScheduleItem[];
       try {
         conflicts = await findConflicts(submitData);
@@ -384,13 +429,19 @@ export const ScheduleDialog = ({
       } finally {
         setIsImpactChecking(false);
       }
+      const confirmed: ConfirmedSchedule = {
+        ...submitData,
+        confirmedConflicts: conflicts
+          .map(({ id, status, start_time, title }) => [id, status, start_time ?? null, title ?? null] as const)
+          .sort(([left], [right]) => left - right),
+      };
       if (conflicts.length > 0 || isExclusiveStatus(submitData.status)) {
-        setPendingSubmitData(submitData);
+        setPendingSubmitData(confirmed);
         setImpactSchedules(conflicts);
         setImpactConfirmOpen(true);
         return;
       }
-      await submitSchedule(submitData);
+      await submitSchedule(confirmed);
     } finally {
       submissionInFlight.current = false;
     }
@@ -398,8 +449,12 @@ export const ScheduleDialog = ({
 
   const onConfirmImpactSubmit = async () => {
     if (!pendingSubmitData || isBusy || submissionInFlight.current) return;
-    submissionInFlight.current = true;
     setImpactConfirmOpen(false);
+    if (pendingSubmitData === unconfirmedSave?.data) {
+      await handleSubmit(true);
+      return;
+    }
+    submissionInFlight.current = true;
     try {
       await submitSchedule(pendingSubmitData);
     } finally {
@@ -444,10 +499,8 @@ export const ScheduleDialog = ({
     if (next > step) {
       setHasAttemptedSubmit(true);
       if (!canSubmit) {
-        if (isSingleAdd) {
-          memberControl.current?.focus({ preventScroll: true });
-          memberControl.current?.scrollIntoView?.({ block: "center" });
-        }
+        memberControl.current?.focus({ preventScroll: true });
+        memberControl.current?.scrollIntoView?.({ block: "center" });
         return;
       }
     }
@@ -461,6 +514,7 @@ export const ScheduleDialog = ({
     else void handleSubmit();
   };
 
+  const recoveringPriorImpact = pendingSubmitData !== null && pendingSubmitData === unconfirmedSave?.data;
   const impactStatus = pendingSubmitData?.status;
   const impactMemberName =
     members.find((member) => member.uid === pendingSubmitData?.member_uid)?.name ||
@@ -662,7 +716,9 @@ export const ScheduleDialog = ({
   const errorNotice = formError && (
     <div role="alert" className="rounded-lg border border-destructive/40 p-3 text-sm text-destructive space-y-2">
       <p>{formError}</p>
-      <Button type="submit" variant="outline" disabled={!canSubmit}>다시 조회하고 저장</Button>
+      <Button type="submit" variant="outline" disabled={!canSubmit}>
+        {unconfirmedSave?.formKey === formKey ? "저장 다시 확인" : "다시 조회하고 저장"}
+      </Button>
     </div>
   );
   const editFooter = (
@@ -759,7 +815,7 @@ export const ScheduleDialog = ({
               stepNavigationLabel="스케쥴 추가 단계" stepLabels={["기본 정보", "일정 내용", "방송 시간", "저장 확인"]}
               allowStepClick={next => next <= step} disableStepIndicators={isBusy}
               backButtonText="이전" nextButtonText={step === 1 ? "일정 내용 입력" : step === 2 ? "방송 시간 입력" : "저장 내용 확인"}
-              completeButtonText={submitLabel} backButtonProps={{ disabled: isBusy }} nextButtonProps={{ disabled: !canSubmit }}
+              completeButtonText={submitLabel} backButtonProps={{ disabled: isBusy }} nextButtonProps={{ disabled: isBusy || (isReviewing && !canSubmit) }}
               footerClassName="sticky -bottom-3 z-10 -mx-3 -mb-3 border-t border-border bg-background px-3 pb-3 sm:-bottom-4 sm:-mx-4 sm:-mb-4 sm:px-4 sm:pb-4"
               footerContent={errorNotice ? <div className="mb-3">{errorNotice}</div> : undefined}
             >
@@ -798,12 +854,13 @@ export const ScheduleDialog = ({
       <ConfirmActionDialog open={impactConfirmOpen}
         onOpenChange={(open) => { setImpactConfirmOpen(open); if (!open) setPendingSubmitData(null); }}
         restoreFocusTo={singleSaveButton.current}
-        title={impactSchedules.length ? `기존 일정 ${impactSchedules.length}건 삭제 확인` : "스케쥴 저장 확인"}
-        confirmLabel={impactSchedules.length ? "삭제 후 저장" : `${impactStatus ?? "일정"} 저장`}
+        title={recoveringPriorImpact ? "이전 저장의 삭제 영향 다시 확인" : impactSchedules.length ? `기존 일정 ${impactSchedules.length}건 삭제 확인` : "스케쥴 저장 확인"}
+        confirmLabel={recoveringPriorImpact ? "이전 삭제 포함 저장 다시 요청" : impactSchedules.length ? "삭제 후 저장" : `${impactStatus ?? "일정"} 저장`}
         destructive={impactSchedules.length > 0} isProcessing={isSubmitting}
         onConfirm={() => void onConfirmImpactSubmit()}
         description={<div className="space-y-2">
           <p><strong>{impactMemberName}</strong> · <strong>{impactDateLabel}</strong></p>
+          {recoveringPriorImpact && <p>이전 요청이 아직 반영되지 않았다면 아래 일정이 삭제됩니다. 이전 결과를 확인한 뒤 수정한 입력의 영향을 다시 조회합니다.</p>}
           {impactSchedules.length ? <>
             <p>{impactStatus} 일정으로 저장하면 아래 일정이 삭제됩니다.</p>
             <ul className="max-h-48 overflow-y-auto list-disc pl-5 space-y-1">

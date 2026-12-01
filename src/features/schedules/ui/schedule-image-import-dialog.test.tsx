@@ -17,7 +17,7 @@ const draft:ScheduleImageDraft={model:"gemini-3.5-flash-lite",warnings:[],usage:
 }]};
 const member=createMemberFixture({uid:1,name:"하루"});
 Object.defineProperty(HTMLElement.prototype,"scrollIntoView",{configurable:true,value:()=>{}});
-async function chooseOption(label:string,option:string) {
+async function chooseOption(label:string,option:string | RegExp) {
   const trigger=screen.getByRole("combobox",{name:label});
   trigger.focus();fireEvent.keyDown(trigger,{key:"ArrowDown",code:"ArrowDown"});
   fireEvent.click(await screen.findByRole("option",{name:option}));
@@ -270,7 +270,7 @@ it("keeps a failed group's draft after comparing again and recovering a failed r
 });
 it("preserves a new draft after cancelling its deletion confirmation and recovering an earlier refresh",async()=>{
   mocks.read.mockResolvedValue({...draft,rows:[draft.rows[0],{...draft.rows[0],clientId:"2",date:"2026-11-13",weekday:5}]});
-  mocks.context.mockImplementation(async(_uid,date)=>date==="2026-11-13"?{expected:"existing",schedules:[{id:10,member_uid:1,date,start_time:"20:00",status:"방송",title:"기존 방송",created_at:null}]}:{expected:"[]",schedules:[]});
+  mocks.context.mockImplementation(async(_uid,date)=>date==="2026-11-13"?{expected:"existing",schedules:[{id:10,member_uid:1,date,start_time:"20:00",status:"방송",title:"기존 방송",created_at:null},{id:11,member_uid:1,date,start_time:"21:00",status:"방송",title:"대상 방송",created_at:null}]}:{expected:"[]",schedules:[]});
   const view=mount();await read();fireEvent.click(screen.getByLabelText("적용 선택 2"));
   vi.spyOn(view.client,"invalidateQueries").mockRejectedValueOnce(new Error("offline")).mockResolvedValue(undefined);
   await applySelection();
@@ -278,7 +278,7 @@ it("preserves a new draft after cancelling its deletion confirmation and recover
   await waitFor(()=>expect(retry.hasAttribute("disabled")).toBe(false));
   await edit();
   fireEvent.click(screen.getByLabelText("적용 선택 2"));
-  await chooseOption("상태 2","휴방");await chooseOption("기존 일정 처리 2","새 일정으로 추가");
+  await chooseOption("상태 2","휴방");
   await applySelection();
   await screen.findByRole("alertdialog");fireEvent.click(screen.getByRole("button",{name:/^취소$/}));
   await waitFor(()=>expect(screen.queryByRole("alertdialog")).toBeNull());
@@ -355,7 +355,7 @@ it("distinguishes a scheduled broadcast from an undecided time and a day off",as
   expect(screen.getAllByRole("option").map(option=>option.textContent)).toEqual(["상태 선택","방송","휴방","게릴라"]);
   fireEvent.click(screen.getByRole("option",{name:"방송"}));
   fireEvent.click(screen.getByRole("checkbox",{name:"시간 미정 1"}));
-  expect((screen.getByLabelText("시간 1") as HTMLInputElement).disabled).toBe(true);
+  expect((screen.getByRole("button", {name: /방송 시간 수정 1/}) as HTMLButtonElement).disabled).toBe(true);
   await applySelection();
   await waitFor(()=>expect(mocks.apply).toHaveBeenCalledOnce());
   expect(mocks.apply.mock.calls[0][0].changes[0]).toMatchObject({status:"방송",startTime:null});
@@ -388,9 +388,12 @@ it("preserves a recognized undecided time under the single broadcast status and 
   const undecided=screen.getByRole("checkbox",{name:"시간 미정 1"});
   expect(undecided.getAttribute("aria-checked")).toBe("true");
   fireEvent.click(undecided);
-  expect((screen.getByLabelText("시간 1") as HTMLInputElement).disabled).toBe(false);
+  const changeTime = screen.getByRole("button", {name: /방송 시간 수정 1/}) as HTMLButtonElement;
+  expect(changeTime.disabled).toBe(false);
   await applySelection();expect(mocks.apply).not.toHaveBeenCalled();
-  fireEvent.change(screen.getByLabelText("시간 1"),{target:{value:"20:30"}});
+  fireEvent.click(changeTime);
+  fireEvent.change(await screen.findByLabelText("시간 1"),{target:{value:"20:30"}});
+  fireEvent.keyDown(screen.getByLabelText("시간 1"),{key:"Escape",code:"Escape"});
   await applySelection();
   await waitFor(()=>expect(mocks.apply).toHaveBeenCalledOnce());
   expect(mocks.apply.mock.calls[0][0].changes[0]).toMatchObject({status:"방송",startTime:"20:30"});
@@ -455,10 +458,9 @@ it("keeps_prepared_draft_usable_after_ai_budget_exhaustion",async()=>{
   await waitFor(()=>expect(mocks.apply).toHaveBeenCalledOnce());expect(mocks.read).toHaveBeenCalledTimes(2);
 });
 it("requires_confirmation_of_exclusive_status_deletions",async()=>{
-  mocks.context.mockResolvedValue({expected:"existing",schedules:[{id:10,member_uid:1,date:"2026-11-12",start_time:"20:00",status:"방송",title:"기존 방송",created_at:null}]});
-  mount();await read();await screen.findByLabelText("기존 일정 처리 1");
+  mocks.context.mockResolvedValue({expected:"existing",schedules:[{id:10,member_uid:1,date:"2026-11-12",start_time:"20:00",status:"방송",title:"기존 방송",created_at:null},{id:11,member_uid:1,date:"2026-11-12",start_time:"21:00",status:"방송",title:"대상 방송",created_at:null}]});
+  mount();await read();await screen.findByText("기존 일정 수정");
   await chooseOption("상태 1","휴방");
-  await chooseOption("기존 일정 처리 1","새 일정으로 추가");
   await applySelection();
   await screen.findByRole("alertdialog");expect(mocks.apply).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button",{name:"삭제 영향을 확인하고 적용"}));
@@ -471,8 +473,8 @@ it("keeps applied rows locked during partial failure when mapping an unresolved 
   await screen.findByText(/적용 실패/);expect(view.onOpenChange).not.toHaveBeenCalled();
   await edit();
   await chooseOption("멤버 2","다른 멤버");
-  expect((screen.getByLabelText("제목 1") as HTMLInputElement).closest("fieldset")?.disabled).toBe(true);
-  expect(screen.getByRole("combobox",{name:"멤버 1"}).textContent).toBe("하루");
+  expect((screen.getByLabelText("제목 1") as HTMLTextAreaElement).disabled).toBe(true);
+  expect(screen.getByLabelText("멤버 1").textContent).toBe("하루");
   expect(mocks.read).toHaveBeenCalledOnce();
 });
 
@@ -483,28 +485,30 @@ it("returns after saving selected rows without submitting excluded rows on the s
   expect(mocks.apply).toHaveBeenCalledOnce();
   expect(mocks.apply.mock.calls[0][0].changes.map((change:{clientId:string})=>change.clientId)).toEqual(["1"]);
 });
-it("applies an explicit new event when an identical earlier row keeps the existing schedule",async()=>{
+it("uses the selected copy to update when an identical earlier row is unchecked",async()=>{
   mocks.read.mockResolvedValue({...draft,rows:[draft.rows[0],{...draft.rows[0],clientId:"2"}]});
   mocks.context.mockResolvedValue({expected:"existing",schedules:[{id:10,member_uid:1,date:"2026-11-12",start_time:"20:00",status:"방송",title:"기존 방송",created_at:null}]});
-  const view=mount();await read();await screen.findByLabelText("기존 일정 처리 2");
-  await chooseOption("기존 일정 처리 2","새 일정으로 추가");
+  const view=mount();await read();
+  fireEvent.click(screen.getByLabelText("적용 선택 1"));
   expect(screen.getByLabelText("적용 선택 2").hasAttribute("disabled")).toBe(false);
   await applySelection();
   await waitFor(()=>expect(view.onOpenChange).toHaveBeenCalledWith(false));
   expect(mocks.apply).toHaveBeenCalledOnce();
-  expect(mocks.apply.mock.calls[0][0].changes).toMatchObject([{clientId:"2",id:null,title:"원문 제목"}]);
+  expect(mocks.apply.mock.calls[0][0].changes).toMatchObject([{clientId:"2",id:10,title:"원문 제목"}]);
 });
 it("does not move any row in an unknown save group when changing the week",async()=>{
   mocks.read.mockResolvedValue({...draft,rows:[draft.rows[0],{...draft.rows[0],clientId:"2",title:"제외한 행",startTime:"22:00"},{...draft.rows[0],clientId:"3",date:"2026-11-13",weekday:5}]});
   mocks.apply.mockRejectedValueOnce(new Error("response lost"));
   mount();await read();fireEvent.click(screen.getByLabelText("적용 선택 2"));fireEvent.click(screen.getByLabelText("적용 선택 3"));
   await applySelection();await screen.findByText(/결과 확인 중입니다/);
+  await edit();
+  fireEvent.click(screen.getByLabelText("적용 선택 3"));
   await changeWeek("2026-11-16");
   expect((screen.getByLabelText("날짜 1") as HTMLInputElement).value).toBe("2026-11-12");
   expect((screen.getByLabelText("날짜 2") as HTMLInputElement).value).toBe("2026-11-12");
   expect((screen.getByLabelText("날짜 3") as HTMLInputElement).value).toBe("2026-11-20");
   await chooseOption("멤버 3","다른 멤버");
-  expect(screen.getByRole("combobox",{name:"멤버 2"}).textContent).toBe("하루");
+  expect(screen.getByLabelText("멤버 2").textContent).toBe("하루");
   expect(mocks.apply).toHaveBeenCalledOnce();
 });
 it("allows a 409 review row to move dates and apply with a fresh context",async()=>{
@@ -526,4 +530,90 @@ it("allows a 403 review row to change members and apply without rereading the im
   await applySelection();
   await waitFor(()=>expect(mocks.apply).toHaveBeenCalledTimes(2));
   expect(mocks.apply.mock.calls[1][0].memberUid).toBe(2);expect(mocks.read).toHaveBeenCalledOnce();
+});
+it("shows every comparison and locks only unchecked rows without changing their draft", async () => {
+  mocks.read.mockResolvedValue({ ...draft, rows: [
+    draft.rows[0], { ...draft.rows[0], clientId: "2", date: "2026-11-13", weekday: 5 },
+  ] });
+  mocks.context.mockImplementation(async (memberUid, date) => ({ expected: "existing", schedules: [
+    { id: 14, member_uid: memberUid, date, start_time: "20:00", title: "기존 제목", status: "방송" },
+  ] }));
+  mount();
+  await read();
+  expect(screen.getByRole("table", { name: "일정 1 비교" })).toBeTruthy();
+  expect(screen.getByRole("table", { name: "일정 2 비교" })).toBeTruthy();
+  const row = within(screen.getByRole("region", { name: "일정 2" }));
+  const title = row.getByRole("textbox", { name: "제목 2" }) as HTMLTextAreaElement;
+  fireEvent.change(title, { target: { value: "다시 선택해도 보존할 제목" } });
+  await row.findByText("기존 일정 수정");
+  const toggle = row.getByRole("checkbox", { name: "적용 선택 2" });
+  fireEvent.click(toggle);
+  const controls = [
+    title, row.getByLabelText("날짜 2"), row.getByLabelText("멤버 2"),
+    row.getByLabelText("상태 2"),
+    row.getByLabelText("시간 미정 2"), row.getByRole("button", { name: /방송 시간 수정 2/ }),
+  ];
+  expect(controls.every(control => control.matches(":disabled"))).toBe(true);
+  expect(row.getByText("적용 제외")).toBeTruthy();
+  expect(toggle.matches(":disabled")).toBe(false);
+  expect(screen.getByLabelText("제목 1").matches(":disabled")).toBe(false);
+  await chooseOption("멤버 1", "다른 멤버");
+  await changeWeek("2026-11-16");
+  expect(screen.getByLabelText("멤버 2").textContent).toBe("하루");
+  expect((screen.getByLabelText("날짜 2") as HTMLInputElement).value).toBe("2026-11-13");
+  fireEvent.click(screen.getByLabelText("적용 선택 2"));
+  expect(screen.getByLabelText("제목 2").matches(":disabled")).toBe(false);
+  expect((screen.getByLabelText("제목 2") as HTMLTextAreaElement).value).toBe("다시 선택해도 보존할 제목");
+  const restored = within(screen.getByRole("region", { name: "일정 2" }));
+  expect(restored.getByText("기존 일정 수정")).toBeTruthy();
+  fireEvent.click(screen.getByLabelText("적용 선택 1"));
+  await applySelection();
+  await waitFor(() => expect(mocks.apply).toHaveBeenCalledOnce());
+  expect(mocks.apply.mock.calls[0][0]).toMatchObject({ memberUid: 1, date: "2026-11-13", changes: [
+    { clientId: "2", id: 14, startTime: "21:00", title: "다시 선택해도 보존할 제목" },
+  ] });
+});
+it("requires an ambiguous row to be corrected or unchecked before reviewing other changes", async () => {
+  mocks.read.mockResolvedValue({ ...draft, rows: [
+    draft.rows[0], { ...draft.rows[0], clientId: "2", date: "2026-11-13", weekday: 5 },
+  ] });
+  mocks.context.mockImplementation(async (member_uid, date) => ({
+    expected: "snapshot", schedules: date === "2026-11-12" ? [
+      { id: 10, member_uid, date, status: "방송", title: "낮 방송", start_time: "12:00" },
+      { id: 11, member_uid, date, status: "방송", title: "밤 방송", start_time: "22:00" },
+    ] : [],
+  }));
+  mount();
+  await read();
+  await screen.findByText("수정 대상 확인 필요");
+  await review();
+  expect(screen.getByRole("alert").textContent).toContain("수정 대상을 구분할 수 없습니다");
+  expect(mocks.apply).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByLabelText("적용 선택 1"));
+  expect(screen.queryByRole("alert")).toBeNull();
+  await applySelection();
+  await waitFor(() => expect(mocks.apply).toHaveBeenCalledOnce());
+  expect(mocks.apply.mock.calls[0][0].changes).toMatchObject([{ clientId: "2", id: null }]);
+});
+it("compares and updates the same time-matched schedule even after editing its time and title", async () => {
+  const base = { member_uid: 1, date: "2026-11-12", status: "방송", created_at: null };
+  mocks.context.mockResolvedValue({ expected: "both", schedules: [
+    { ...base, id: 14, start_time: "20:00", title: "기존 제목" },
+    { ...base, id: 15, start_time: "21:00", title: "다른 일정" },
+  ] });
+  mount();
+  await read();
+  const table = within(screen.getByRole("table", { name: "일정 1 비교" }));
+  await table.findByRole("cell", { name: "다른 일정" });
+  expect(screen.queryByRole("radio")).toBeNull();
+  expect(screen.queryByRole("combobox", { name: /기존 일정 선택/ })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: /방송 시간 수정 1/ }));
+  const time = await screen.findByLabelText("시간 1");
+  fireEvent.change(time, { target: { value: "19:15" } });
+  fireEvent.keyDown(time, { key: "Escape" });
+  fireEvent.change(screen.getByLabelText("제목 1"), { target: { value: "수정된 제목" } });
+  expect(table.getByRole("cell", { name: "다른 일정" })).toBeTruthy();
+  await applySelection();
+  await waitFor(() => expect(mocks.apply).toHaveBeenCalledOnce());
+  expect(mocks.apply.mock.calls[0][0].changes).toMatchObject([{ id: 15, title: "수정된 제목", startTime: "19:15" }]);
 });

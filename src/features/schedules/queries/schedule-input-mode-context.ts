@@ -9,6 +9,7 @@ export interface ScheduleInputModePreference {
   failedMode?: ScheduleInputMode;
   selectMode: (mode: ScheduleInputMode) => void;
   reload: () => void;
+  resolveAccountMode?: () => Promise<ScheduleInputMode>;
 }
 
 const ScheduleInputModeContext = createContext<ScheduleInputModePreference | null>(null);

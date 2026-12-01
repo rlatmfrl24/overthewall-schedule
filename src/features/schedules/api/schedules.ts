@@ -1,4 +1,5 @@
 import { apiRoutes, withRouteSearch } from "@contracts/api-routes";
+import type { SaveSchedulePayload } from "@contracts/schedules";
 import { apiFetch } from "@/shared/api/client";
 import type {
   SaveScheduleResult,
@@ -51,10 +52,14 @@ export async function deleteSchedule(id: number) {
   );
 }
 
-export async function saveSchedule(payload: UpsertSchedulePayload, requestId?:string) {
+export async function saveSchedule(payload: SaveSchedulePayload, requestId?: string, token?: string | null) {
+  const headers = new Headers();
+  if (requestId) headers.set("Idempotency-Key", requestId);
+  if (token) headers.set("Authorization", `Bearer ${token}`);
   return apiFetch<SaveScheduleResult>(apiRoutes.schedules.save.build(), {
     method: "POST",
     json: payload,
-    ...(requestId?{headers:{"Idempotency-Key":requestId}}:{}),
+    headers,
+    ...(token === undefined ? {} : { auth: token ? "required" : "omit", credentials: "omit" }),
   });
 }

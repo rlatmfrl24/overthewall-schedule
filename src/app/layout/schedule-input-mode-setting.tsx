@@ -1,7 +1,6 @@
-import { useId } from "react";
 import { useScheduleInputModePreference } from "@/features/schedules";
 import { Button } from "@/shared/ui/button";
-import { cn } from "@/shared/lib/utils";
+import { ChoiceGroup } from "@/shared/ui/choice-group";
 
 const inputModes = [
   { value: "single", label: "한 화면 입력" },
@@ -10,31 +9,18 @@ const inputModes = [
 
 export function ScheduleInputModeSetting() {
   const preference = useScheduleInputModePreference();
-  const labelId = useId();
   if (!preference) return null;
 
   const { mode, reading, saving, readFailed, failedMode, selectMode, reload } = preference;
   return (
     <div className="space-y-1.5 px-1">
-      <p id={labelId} className="text-xs font-medium text-muted-foreground">일정 추가 방식</p>
-      <div role="group" aria-labelledby={labelId} className="grid grid-cols-2 gap-1 rounded-lg bg-muted p-1">
-        {inputModes.map(({ value, label }) => (
-          <Button
-            key={value}
-            type="button"
-            variant="ghost"
-            aria-pressed={mode === value}
-            disabled={reading || saving}
-            className={cn(
-              "h-11 rounded-md px-1 text-xs",
-              mode === value ? "bg-background shadow-sm hover:bg-background" : "text-muted-foreground",
-            )}
-            onClick={() => { if (mode !== value || readFailed || failedMode) selectMode(value); }}
-          >
-            {label}
-          </Button>
-        ))}
-      </div>
+      <ChoiceGroup
+        label="일정 추가 방식"
+        value={mode}
+        options={inputModes}
+        onValueChange={selectMode}
+        disabled={reading || saving}
+      />
       {reading && <p role="status" className="text-xs text-muted-foreground">설정을 불러오는 중…</p>}
       {saving && <p role="status" className="text-xs text-muted-foreground">설정을 저장하는 중…</p>}
       {failedMode ? (

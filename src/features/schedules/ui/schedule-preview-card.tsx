@@ -19,7 +19,7 @@ export function SchedulePreviewCard({ status, title, startTime, mainColor }: {
     <CardContent className="space-y-3 px-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <span className={cn("inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-semibold",
-          status === "휴방" ? "bg-rose-600 text-white" : status === "게릴라" ? "bg-amber-500 text-amber-950" : "bg-primary text-primary-foreground")}
+          status === "휴방" ? "schedule-off-badge border" : status === "게릴라" ? "schedule-guerrilla-badge" : "bg-primary text-primary-foreground")}
           style={status === "방송" && accent ? { backgroundColor: accent, color: getContrastColor(accent) } : undefined}>
           <StatusIcon aria-hidden="true" className="size-3.5" />{status}
         </span>

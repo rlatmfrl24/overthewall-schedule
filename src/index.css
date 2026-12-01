@@ -52,6 +52,9 @@ html[data-animations="disabled"] *::after {
   --otw-1: rgb(246, 100, 121);
   --otw-2: rgb(49, 164, 169);
   --otw-3: rgb(255, 177, 78);
+  --schedule-guerrilla-background: #d9edd9;
+  --schedule-guerrilla-foreground: #255338;
+  --schedule-guerrilla-border: #a5c9ae;
   --chart-1: oklch(0.646 0.222 41.116);
   --chart-2: oklch(0.6 0.118 184.704);
   --chart-3: oklch(0.398 0.07 227.392);
@@ -107,6 +110,9 @@ html[data-animations="disabled"] *::after {
 }
 
 .dark {
+  --schedule-guerrilla-background: #21392b;
+  --schedule-guerrilla-foreground: #b8dabd;
+  --schedule-guerrilla-border: #3f604a;
   --background: oklch(0.145 0 0);
   --foreground: oklch(0.985 0 0);
   --card: oklch(0.205 0 0);
@@ -138,6 +144,16 @@ html[data-animations="disabled"] *::after {
   --sidebar-accent-foreground: oklch(0.985 0 0);
   --sidebar-border: oklch(1 0 0 / 10%);
   --sidebar-ring: oklch(0.985 0 0);
+}
+
+@utility schedule-off-badge {
+  @apply border-muted-foreground/50 bg-card text-card-foreground;
+}
+
+@utility schedule-guerrilla-badge {
+  background-color: var(--schedule-guerrilla-background);
+  color: var(--schedule-guerrilla-foreground);
+  border-color: var(--schedule-guerrilla-border);
 }
 
 @layer base {

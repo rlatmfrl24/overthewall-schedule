@@ -111,15 +111,15 @@ describe("PublicAppShell", () => {
     vi.stubGlobal("fetch", fetch);
     const first = render(schedulePreferencesApp());
     fireEvent.click(screen.getAllByRole("button", { name: /사용자 메뉴$/ })[0]);
-    expect(screen.getByRole("button", { name: "한 화면 입력" }).getAttribute("aria-pressed")).toBe("true");
-    fireEvent.click(screen.getByRole("button", { name: "단계별 입력" }));
-    expect(screen.getByRole("button", { name: "단계별 입력" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole<HTMLInputElement>("radio", { name: "한 화면 입력" }).checked).toBe(true);
+    fireEvent.click(screen.getByRole("radio", { name: "단계별 입력" }));
+    expect(screen.getByRole<HTMLInputElement>("radio", { name: "단계별 입력" }).checked).toBe(true);
     expect(localStorage.getItem("otw-schedule-input-mode")).toBe("stepper");
     first.unmount();
 
     render(schedulePreferencesApp());
     fireEvent.click(screen.getAllByRole("button", { name: /사용자 메뉴$/ })[0]);
-    expect(screen.getByRole("button", { name: "단계별 입력" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole<HTMLInputElement>("radio", { name: "단계별 입력" }).checked).toBe(true);
     expect(fetch).not.toHaveBeenCalled();
   });
 
@@ -146,33 +146,33 @@ describe("PublicAppShell", () => {
     const client = new QueryClient();
     const view = render(schedulePreferencesApp(client));
     fireEvent.click(screen.getAllByRole("button", { name: /사용자 메뉴$/ })[0]);
-    const single = () => screen.getByRole("button", { name: "한 화면 입력" }) as HTMLButtonElement;
-    const stepper = () => screen.getByRole("button", { name: "단계별 입력" }) as HTMLButtonElement;
-    await waitFor(() => expect(single().disabled).toBe(false));
-    expect(single().getAttribute("aria-pressed")).toBe("true");
+    const single = () => screen.getByRole<HTMLInputElement>("radio", { name: "한 화면 입력" });
+    const stepper = () => screen.getByRole<HTMLInputElement>("radio", { name: "단계별 입력" });
+    await waitFor(() => expect(single().matches(":disabled")).toBe(false));
+    expect(single().checked).toBe(true);
     fireEvent.click(stepper());
     expect(await screen.findByRole("alert")).toHaveProperty("textContent", "일정 추가 방식을 저장하지 못했어요.");
-    expect(single().getAttribute("aria-pressed")).toBe("true");
+    expect(single().checked).toBe(true);
     failWrite = false;
     fireEvent.click(screen.getByRole("button", { name: "다시 저장" }));
-    await waitFor(() => expect(stepper().getAttribute("aria-pressed")).toBe("true"));
+    await waitFor(() => expect(stepper().checked).toBe(true));
     expect(modes["Bearer account-a"]).toBe("stepper");
 
     failRead = true;
     clerkState.session = { id: "session-b", getToken: async () => "account-b" };
     view.rerender(schedulePreferencesApp(client));
-    expect(single().getAttribute("aria-pressed")).toBe("true");
+    expect(single().checked).toBe(true);
     const reload = await screen.findByRole("button", { name: "다시 불러오기" });
     failRead = false;
     fireEvent.click(reload);
     await waitFor(() => expect(screen.queryByRole("button", { name: "다시 불러오기" })).toBeNull());
-    expect(single().getAttribute("aria-pressed")).toBe("true");
+    expect(single().checked).toBe(true);
     expect(modes["Bearer account-b"]).toBe("single");
 
     clerkState.status = "signed-out";
     clerkState.session = null;
     view.rerender(schedulePreferencesApp(client));
-    expect(stepper().getAttribute("aria-pressed")).toBe("true");
+    expect(stepper().checked).toBe(true);
     view.unmount();
     client.clear();
   });

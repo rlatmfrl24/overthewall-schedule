@@ -1,4 +1,4 @@
-import type {UpsertSchedulePayload} from "../../../../contracts/schedules";
+import type {ScheduleConflictSnapshot, UpsertSchedulePayload} from "../../../../contracts/schedules";
 import {parseNumericId} from "../../../../contracts/numeric-id";
 import {isScheduleStatus,type ScheduleWriteInput} from "./schedule";
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
@@ -61,3 +61,24 @@ export const parseScheduleInput = (
     status: candidate.status,
   };
 };
+
+export function parseConfirmedScheduleConflicts(value: unknown): ScheduleConflictSnapshot[] | null {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) return null;
+
+  const conflicts: ScheduleConflictSnapshot[] = [];
+  const ids = new Set<number>();
+  for (const entry of value) {
+    if (!Array.isArray(entry) || entry.length !== 4) return null;
+    const [id, status, startTime, title] = entry;
+    if (
+      typeof id !== "number" || !Number.isSafeInteger(id) || id < 1 || ids.has(id) ||
+      !isScheduleStatus(status) ||
+      (startTime !== null && typeof startTime !== "string") ||
+      (title !== null && typeof title !== "string")
+    ) return null;
+    ids.add(id);
+    conflicts.push([id, status, startTime, title]);
+  }
+  return conflicts.sort(([left], [right]) => left - right);
+}

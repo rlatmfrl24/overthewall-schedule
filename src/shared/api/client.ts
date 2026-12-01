@@ -100,10 +100,9 @@ const parseApiError = async (response: Response) => {
 async function apiRequest(path: string, options: ApiOptions = {}) {
   const { json, headers, auth = "optional", ...rest } = options;
   const callerHeaders = new Headers(headers);
-  const authHeaders = auth === "omit" ? {} : await getAuthHeaders();
-  const hasAuthorization =
-    (callerHeaders.get("Authorization")?.trim().length ?? 0) > 0 ||
-    (authHeaders.Authorization?.trim().length ?? 0) > 0;
+  const authorization = callerHeaders.get("Authorization");
+  const authHeaders = auth === "omit" || authorization ? {} : await getAuthHeaders();
+  const hasAuthorization = Boolean(authorization || authHeaders.Authorization);
   if (auth === "required" && !hasAuthorization) {
     throw new ApiError("Authentication required", 401, {
       code: "AUTH_REQUIRED",

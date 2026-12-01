@@ -1,4 +1,4 @@
-import type { SaveScheduleResult } from "../../../../contracts/schedules";
+import type { SaveScheduleResult, ScheduleConflictSnapshot } from "../../../../contracts/schedules";
 import type {
   ScheduleActor,
   ScheduleWriteInput,
@@ -45,8 +45,9 @@ export class ScheduleService {
   save(
     input: ScheduleWriteInput,
     actor: ScheduleActor,
+    confirmedConflicts?: readonly ScheduleConflictSnapshot[],
   ): Promise<SaveScheduleResult> {
-    return saveSchedule(this.writeRepository, input, actor);
+    return saveSchedule(this.writeRepository, input, actor, confirmedConflicts);
   }
 
   create(input: ScheduleWriteInput, actor: ScheduleActor) {

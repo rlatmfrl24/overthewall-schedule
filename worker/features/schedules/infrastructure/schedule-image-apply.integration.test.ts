@@ -19,19 +19,19 @@ beforeEach(async () => {
   await db.prepare("INSERT INTO members(uid,code,name) VALUES(1,'on_haru','온하루')").run();
 });
 it("unknown_time_never_invokes_delete_conflicts and preserves_other_broadcasts_on_same_date", async () => {
-  await repository.applyImageGroup(await group(), actor);
-  const second = await group("2026-11-12", [{ ...change("시간 미정 방송"), startTime: null }]);
+  const created = await repository.applyImageGroup(await group("2026-11-12", [change(), change("다른 방송")]), actor);
+  const second = await group("2026-11-12", [{ ...change("시간 미정 방송"), id: created.scheduleIds[1], startTime: null }]);
   await repository.applyImageGroup(second, actor);
   expect((await db.prepare("SELECT title,status,start_time FROM schedules ORDER BY id").all()).results).toEqual([
     { title: "방송", status: "방송", start_time: "21:00" }, { title: "시간 미정 방송", status: "방송", start_time: null },
   ]);
 });
 it("requires_confirmation_of_exclusive_status_deletions", async () => {
-  await repository.applyImageGroup(await group(), actor);
-  const input = await group("2026-11-12", [{ ...change("휴방"), status: "휴방", startTime: null }]);
+  const created = await repository.applyImageGroup(await group("2026-11-12", [change(), change("두 번째 방송")]), actor);
+  const input = await group("2026-11-12", [{ ...change("휴방"), id: created.scheduleIds[0], status: "휴방", startTime: null }]);
   await expect(repository.applyImageGroup(input, actor)).rejects.toThrow();
-  expect(await db.prepare("SELECT COUNT(*) AS n FROM schedules").first("n")).toBe(1);
-  input.confirmedDeletedIds = (await repository.imageContext(1, input.date, actor)).schedules.map(row => row.id);
+  expect(await db.prepare("SELECT COUNT(*) AS n FROM schedules").first("n")).toBe(2);
+  input.confirmedDeletedIds = [created.scheduleIds[1]];
   await repository.applyImageGroup(input, actor);
   expect(await db.prepare("SELECT status FROM schedules").first("status")).toBe("휴방");
   expect(await db.prepare("SELECT COUNT(*) AS n FROM update_logs WHERE action='delete'").first("n")).toBe(1);
@@ -91,18 +91,13 @@ it("rolls back when a member becomes hidden after context validation and before 
   expect(await repository.imageResult(input.operationId,actor)).toBeNull();
   expect(await db.prepare("SELECT COUNT(*) AS n FROM update_logs").first("n")).toBe(1);
 });
-it.each([false,true])("preserves every selected update target regardless of add/edit order (reverse=%s)",async reverse=>{
-  const inserted=await db.prepare("INSERT INTO schedules(member_uid,date,status,title) VALUES(1,'2026-11-12','휴방','기존 휴방') RETURNING id").first<{id:number}>();
-  const changes:ScheduleImageChange[]=[change("추가 방송"),{...change("기존 일정 수정 방송"),id:inserted!.id,startTime:"22:00"}];
+it.each([false,true])("rejects a mixed add/update on an occupied day without writing either change (reverse=%s)",async reverse=>{
+  const original=await repository.applyImageGroup(await group(),actor);
+  const changes=[change("추가 방송"),{...change("기존 일정 수정 방송"),id:original.scheduleIds[0],startTime:"22:00"}];
   const input=await group("2026-11-12",reverse?changes.reverse():changes);
-  // The selected target is updated, not deleted as a side effect of another row.
-  expect(input.confirmedDeletedIds).toEqual([]);
-  const result=await repository.applyImageGroup(input,actor);
-  expect(result.state).toBe("applied");
-  expect((await db.prepare("SELECT id,title FROM schedules ORDER BY title").all()).results).toEqual([
-    {id:inserted!.id,title:"기존 일정 수정 방송"},{id:result.scheduleIds.find(id=>id!==inserted!.id),title:"추가 방송"},
-  ]);
-  expect(await db.prepare("SELECT COUNT(*) AS n FROM update_logs WHERE action='delete'").first("n")).toBe(0);
+  await expect(repository.applyImageGroup(input,actor)).rejects.toMatchObject({status:409});
+  expect((await db.prepare("SELECT id,title FROM schedules").all()).results).toEqual([{id:original.scheduleIds[0],title:"방송"}]);
+  expect(await repository.imageResult(input.operationId,actor)).toBeNull();
 });
 it("rolls back instead of issuing an applied receipt when a selected update silently affects zero rows",async()=>{
   await repository.applyImageGroup(await group(),actor);
@@ -131,10 +126,12 @@ it("returns the real D1 receipt committed between the initial replay read and co
   expect(await db.prepare("SELECT COUNT(*) AS n FROM schedules").first("n")).toBe(1);
   expect(await db.prepare("SELECT COUNT(*) AS n FROM update_logs").first("n")).toBe(1);
 });
-it("supports a new broadcast that replaces an explicitly edited target's old values",async()=>{
-  await repository.applyImageGroup(await group(),actor);
-  const existing=(await repository.imageContext(1,"2026-11-12",actor)).schedules[0];
-  const input=await group("2026-11-12",[change(),{...change("다른 방송으로 수정"),id:existing.id,startTime:"22:00"}]);
+it("updates distinct existing broadcasts together without creating new IDs",async()=>{
+  const created=await repository.applyImageGroup(await group("2026-11-12",[change(),change("두 번째 방송")]),actor);
+  const [first,second]=created.scheduleIds;
+  const input=await group("2026-11-12",[{...change("시간 수정"),id:first,startTime:"22:00"},{...change("제목 수정"),id:second}]);
   await repository.applyImageGroup(input,actor);
-  expect((await db.prepare("SELECT title FROM schedules ORDER BY title").all()).results).toEqual([{title:"다른 방송으로 수정"},{title:"방송"}]);
+  expect((await db.prepare("SELECT id,title,start_time FROM schedules ORDER BY id").all()).results).toEqual([
+    {id:first,title:"시간 수정",start_time:"22:00"},{id:second,title:"제목 수정",start_time:"21:00"},
+  ]);
 });

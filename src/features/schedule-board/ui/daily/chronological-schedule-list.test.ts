@@ -1,6 +1,6 @@
 import { createMemberFixture } from "@/test/member-fixtures";
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { createElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Member } from "@/features/members";
@@ -87,6 +87,39 @@ describe("ChronologicalScheduleList", () => {
     expect(screen.queryByRole("button", { name: /LIVE/ })).toBeNull();
     expect(screen.getByText("정규 방송")).toBeTruthy();
     expect(screen.getByText("게릴라 방송")).toBeTruthy();
+  });
+
+  it("휴방 행에 휴방 표시와 명시된 시간을 표시하고 편집을 연다", () => {
+    const onScheduleClick = vi.fn();
+    const timedOff = makeSchedule({
+      id: 1,
+      member_uid: 1,
+      status: "휴방",
+      start_time: "18:30:00",
+      title: "병원 진료 후 휴식",
+    });
+
+    render(
+      createElement(ChronologicalScheduleList, {
+        members: [makeMember(1, "온 하루"), makeMember(2, "하네")],
+        schedules: [
+          timedOff,
+          makeSchedule({ id: 2, member_uid: 2, status: "휴방", title: "휴방" }),
+        ],
+        liveStatuses,
+        onScheduleClick,
+      }),
+    );
+
+    const timedRow = screen.getByRole("button", { name: "온 하루 휴방 병원 진료 후 휴식 18:30" });
+    expect(within(timedRow).getByText("휴방")).toBeTruthy();
+    expect(within(timedRow).getByText("18:30")).toBeTruthy();
+    expect(within(timedRow).queryByText("LIVE")).toBeNull();
+    const untimedRow = screen.getByRole("button", { name: "하네 휴방 오늘은 휴방입니다" });
+    expect(within(untimedRow).getByText("휴방")).toBeTruthy();
+    expect(within(untimedRow).queryByText("미정")).toBeNull();
+    fireEvent.click(timedRow);
+    expect(onScheduleClick).toHaveBeenCalledWith(timedOff);
   });
 
   it("일정 없는 라이브 멤버는 미등록 경고 대신 방송 중으로 표시한다", () => {

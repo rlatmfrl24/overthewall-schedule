@@ -48,7 +48,10 @@ export function ScheduleImageImportDialog({members,initialDate,onOpenChange,isAd
   const requested=[...new Map(rows.filter(r=>r.memberUid!==null && r.date && /^\d{4}-\d{2}-\d{2}$/.test(r.date) && !r.needsWeekConfirmation).map(r=>[keyOf(r),{memberUid:r.memberUid!,date:r.date!}])).values()];
   const queries=useQueries({queries:requested.map(r=>({queryKey:["schedule-image-context",site.id,userId,version,r.memberUid,r.date],queryFn:()=>fetchImageContext(r.memberUid,r.date),enabled:Boolean(isSignedIn),staleTime:Infinity,gcTime:0,retry:false,refetchOnWindowFocus:false,refetchOnReconnect:false}))});
   const contexts=new Map<string,ScheduleImageContext>();requested.forEach((r,i)=>{if(queries[i].data && !queries[i].isError)contexts.set(keyOf(r),queries[i].data!);});
-  const inspection=inspectImageRows(rows,contexts);
+  const lockedIds=new Set(records.flatMap(s=>s.request.changes.map(c=>c.clientId)));
+  const unknownKeys=new Set(records.filter(s=>s.state==="unknown").map(s=>keyOf(s.request)));
+  const pendingRows=rows.map(r=>lockedIds.has(r.clientId)||unknownKeys.has(keyOf(r))?{...r,selected:false}:r);
+  const inspection=inspectImageRows(pendingRows,contexts,rows.filter(r=>r.selected&&doneIds.has(r.clientId)));
   const close=async()=>{if(!saving.current && await canDiscard()){controller.current?.abort();controller.current=null;onOpenChange(false);}};
   const pick=async(files:File[])=>{
     if(files.length!==1 || !["image/png","image/jpeg","image/webp"].includes(files[0]?.type) || files[0].size===0 || files[0].size>SCHEDULE_IMAGE_LIMITS.bytes){setError("PNG·JPG·WEBP 이미지 1장, 10MB 이하를 선택해주세요.");return;}
@@ -63,7 +66,11 @@ export function ScheduleImageImportDialog({members,initialDate,onOpenChange,isAd
       const draft=await readScheduleImage(source.file,current.signal,focus);
       if(controller.current!==current || current.signal.aborted)return;
       if(!draft.rows.length){setError("이미지에서 일정을 찾지 못했습니다. 일정 영역을 확인하고 다시 읽어주세요.");return;}
-      setRows(confirmImageWeek(draft.rows.map(r=>({...r,selected:true,choice:null})),week));setWarnings(draft.warnings);setRecords([]);setReviewGroups([]);setVersion(crypto.randomUUID());setStep(2);
+      const datedRows = confirmImageWeek(draft.rows.map(row => ({ ...row, selected: true })), week);
+      setRows(datedRows.map(row => ({
+        ...row, recognized: { groupKey: keyOf(row), startTime: row.startTime, title: row.title },
+      })));
+      setWarnings(draft.warnings);setRecords([]);setReviewGroups([]);setVersion(crypto.randomUUID());setStep(2);
     }catch(e){if(controller.current===current && !current.signal.aborted)setError(errorText(e));}
     finally{if(controller.current===current){controller.current=null;setReading(false);}}
   };
@@ -79,10 +86,7 @@ export function ScheduleImageImportDialog({members,initialDate,onOpenChange,isAd
     finally{saving.current=false;setBusy(false);}
   };
   const refreshContexts=async(saved:ImageApplyState[])=>{
-    const applied=mergeStates(records,saved).filter(s=>s.state==="applied");
-    const ids=new Set(applied.flatMap(s=>s.request.changes.map(c=>c.clientId)));
     const keys=new Set(saved.filter(s=>s.state==="applied").map(s=>keyOf(s.request)));
-    setRows(old=>old.map(r=>keys.has(keyOf(r)) && !ids.has(r.clientId)?{...r,choice:null}:r));
     await Promise.all(requested.map((r,i)=>keys.has(keyOf(r))?queries[i].refetch():Promise.resolve()));
   };
   const run=async(states:ImageApplyState[])=>{
@@ -99,10 +103,8 @@ export function ScheduleImageImportDialog({members,initialDate,onOpenChange,isAd
   const review=()=>{
     let groups:ApplyScheduleImageGroup[]=[];
     try{
-      const lockedIds=new Set(records.flatMap(s=>s.request.changes.map(c=>c.clientId)));
-      const unknownKeys=new Set(records.filter(s=>s.state==="unknown").map(s=>keyOf(s.request)));
-      groups=buildImageGroups(rows.map(r=>lockedIds.has(r.clientId)||unknownKeys.has(keyOf(r))?{...r,selected:false}:r),contexts);
-      if(!groups.length&&!hasRecovery)throw new Error("적용할 확정 일정을 선택해주세요. 중복·미확인·기존 유지 항목은 제외됩니다.");
+      groups=buildImageGroups(pendingRows,contexts,inspection);
+      if(!groups.length&&!hasRecovery)throw new Error("적용할 확정 일정을 선택해주세요. 중복·미확인 항목은 제외됩니다.");
       setError("");
     }catch(e){setError(errorText(e));if(!hasRecovery)return;}
     setReviewGroups(groups);setStep(3);
@@ -130,41 +132,42 @@ export function ScheduleImageImportDialog({members,initialDate,onOpenChange,isAd
   const compareAgain=async(groupKey:string)=>{
     const index=requested.findIndex(r=>keyOf(r)===groupKey);if(index<0)return;
     draftRevision.current++;
-    setRows(old=>old.map(r=>keyOf(r)===groupKey && !doneIds.has(r.clientId)?{...r,choice:null}:r));
     const result=await queries[index].refetch();
     if(!result.isError){setRecords(old=>old.filter(s=>keyOf(s.request)!==groupKey || s.state!=="review"));setStep(2);}
   };
   const releaseMovedReview=(ids:Set<string>)=>setRecords(old=>old.filter(s=>s.state!=="review" || !s.request.changes.some(c=>ids.has(c.clientId))));
   const update=(id:string,change:Partial<EditableImageRow>)=>{
+    setError("");
     draftRevision.current++;
     const identityChanged=change.date!==undefined && rows.find(r=>r.clientId===id)?.date!==change.date;
     if(identityChanged)releaseMovedReview(new Set([id]));
     const editedDate=change.date?new Date(`${change.date}T00:00:00Z`):null;
     const editedWeekday=editedDate && !Number.isNaN(editedDate.getTime())?(editedDate.getUTCDay()+6)%7+1:null;
-    setRows(old=>old.map(r=>r.clientId===id?{...r,...change,...(identityChanged?{choice:null,weekday:editedWeekday,dateShiftDays:0}:{})}:r));
+    setRows(old=>old.map(r=>r.clientId===id?{...r,...change,...(identityChanged?{weekday:editedWeekday,dateShiftDays:0}:{})}:r));
   };
-  const changeMember=(id:string,uid:number|null)=>{
+  const editableRows=()=>{
     const locked=new Set(records.filter(s=>s.state==="applied"||s.state==="unknown").flatMap(s=>s.request.changes.map(c=>c.clientId)));
     const unknownGroups=new Set(records.filter(s=>s.state==="unknown").map(s=>keyOf(s.request)));
-    const editable=rows.filter(r=>!locked.has(r.clientId)&&!unknownGroups.has(keyOf(r)));
-    const mapped=mapImageMember(editable,id,uid);
+    return rows.filter(r=>r.selected&&!locked.has(r.clientId)&&!unknownGroups.has(keyOf(r)));
+  };
+  const changeMember=(id:string,uid:number|null)=>{
+    setError("");
+    const mapped=mapImageMember(editableRows(),id,uid);
     const moved=new Set(mapped.filter(r=>rows.find(old=>old.clientId===r.clientId)?.memberUid!==r.memberUid).map(r=>r.clientId));
     if(moved.size)draftRevision.current++;
     releaseMovedReview(moved);
-    const byId=new Map(mapped.map(r=>[r.clientId,moved.has(r.clientId)?{...r,choice:null}:r]));
+    const byId=new Map(mapped.map(r=>[r.clientId,r]));
     setRows(old=>old.map(r=>byId.get(r.clientId)??r));
   };
-  const addRow=()=>{draftRevision.current++;setRows(old=>old.length>=100?old:[...old,{clientId:crypto.randomUUID(),sourceMemberName:null,memberUid:null,date:null,sourceDate:null,weekday:null,startTime:null,sourceTime:null,dateShiftDays:0,needsWeekConfirmation:false,timeState:"unreadable",status:"방송",title:null,needsReview:[],selected:true,choice:null}]);};
+  const addRow=()=>{draftRevision.current++;setRows(old=>old.length>=100?old:[...old,{clientId:crypto.randomUUID(),sourceMemberName:null,memberUid:null,date:null,sourceDate:null,weekday:null,startTime:null,sourceTime:null,dateShiftDays:0,needsWeekConfirmation:false,timeState:"unreadable",status:"방송",title:null,needsReview:[],selected:true}]);};
   const changeWeek=(value:string)=>{
+    setError("");
     setWeek(value);
-    const locked=new Set(records.filter(s=>s.state==="applied"||s.state==="unknown").flatMap(s=>s.request.changes.map(c=>c.clientId)));
-    const unknownGroups=new Set(records.filter(s=>s.state==="unknown").map(s=>keyOf(s.request)));
-    const editable=rows.filter(r=>!locked.has(r.clientId)&&!unknownGroups.has(keyOf(r)));
-    const moved=confirmImageWeek(editable.map(r=>({...r,needsWeekConfirmation:r.weekday!==null})),value);
+    const moved=confirmImageWeek(editableRows().map(r=>({...r,needsWeekConfirmation:r.weekday!==null})),value);
     const changed=new Set(moved.filter(r=>rows.find(old=>old.clientId===r.clientId)?.date!==r.date).map(r=>r.clientId));
     if(changed.size)draftRevision.current++;
     releaseMovedReview(changed);
-    const byId=new Map(moved.map(r=>[r.clientId,changed.has(r.clientId)?{...r,choice:null}:r]));
+    const byId=new Map(moved.map(r=>[r.clientId,r]));
     setRows(old=>old.map(r=>byId.get(r.clientId)??r));
   };
   const deletionRows=pending?.flatMap(g=>contexts.get(keyOf(g))?.schedules.filter(s=>g.confirmedDeletedIds.includes(s.id)).map(s=>`${members.find(m=>m.uid===g.memberUid)?.name??"멤버"} ${g.date} · ${s.status} ${s.start_time??""} ${s.title??""}`)??[])??[];
@@ -181,7 +184,7 @@ export function ScheduleImageImportDialog({members,initialDate,onOpenChange,isAd
     </AlertDialogContent>
   </AlertDialog>;
   return <Dialog open onOpenChange={open=>{if(!open)void close();}}><DialogContent closeLabel="닫기" className={`w-[calc(100vw-1rem)] max-h-[calc(100dvh-1rem)] gap-3 overflow-y-auto p-3 sm:p-4 ${step===2?"sm:max-w-6xl":"sm:max-w-2xl"}`}>
-    <DialogHeader className="pr-6 text-left"><DialogTitle>이미지로 스케쥴 추가하기</DialogTitle><DialogDescription className="sr-only">일정표 이미지를 읽고 일정을 확인·편집합니다.</DialogDescription></DialogHeader>
+    <DialogHeader className="pr-6 text-left"><DialogTitle className={step === 2 ? "text-xl sm:text-3xl" : undefined}>이미지로 스케쥴 추가하기</DialogTitle><DialogDescription className="sr-only">일정표 이미지를 읽고 일정을 확인·편집합니다.</DialogDescription></DialogHeader>
     <Stepper currentStep={step} onStepChange={changeStep} onFinalStepCompleted={prepare}
       stepNavigationLabel="스케쥴 추가 단계" stepLabels={["이미지 준비","일정 편집","적용 확인"]}
       allowStepClick={next=>next<=step} disableStepIndicators={busy||reading}
@@ -190,7 +193,7 @@ export function ScheduleImageImportDialog({members,initialDate,onOpenChange,isAd
       backButtonProps={{disabled:busy||reading}}
       nextButtonProps={{disabled:busy||reading||(step===1&&!source)||(step===2&&!hasRecovery&&queries.some(q=>q.isFetching))||(step===3&&!pendingReviewGroups.length)}}
       footerClassName="sticky -bottom-3 z-10 -mx-3 -mb-3 border-t border-border bg-background px-3 pb-3 sm:-bottom-4 sm:-mx-4 sm:-mb-4 sm:px-4 sm:pb-4"
-      footerContent={<>{error&&<p role="alert" className="mb-3 text-sm text-destructive">{error}</p>}{refresh==="failed"&&<div className="mb-3 text-sm">저장은 완료했지만 일정표를 새로 불러오지 못했습니다. <Button variant="outline" disabled={busy||reading} onClick={()=>void retryRefresh()}>일정표 조회만 재시도</Button></div>}{step>1&&<p className="mb-3 text-xs text-muted-foreground">선택 {rows.filter(r=>r.selected&&!inspection.duplicates.has(r.clientId)&&!doneIds.has(r.clientId)).length}건 · 중복 {inspection.duplicates.size}건 · 확인 필요 {inspection.unresolved.size}건 제외</p>}</>}
+      footerContent={<>{error&&<p role="alert" className="mb-3 text-sm text-destructive">{error}</p>}{refresh==="failed"&&<div className="mb-3 text-sm">저장은 완료했지만 일정표를 새로 불러오지 못했습니다. <Button variant="outline" disabled={busy||reading} onClick={()=>void retryRefresh()}>일정표 조회만 재시도</Button></div>}{step>1&&<p className="mb-3 text-xs text-muted-foreground">선택 {rows.filter(r=>r.selected&&!inspection.duplicates.has(r.clientId)&&!doneIds.has(r.clientId)).length}건 · 중복 {inspection.duplicates.size}건 · 확인 필요 {inspection.unresolved.size}건 제외{inspection.ambiguous.size>0 && ` · 수정 대상 미확정 ${inspection.ambiguous.size}건`}</p>}</>}
     >
       <Step>
         <section ref={stepContent} tabIndex={-1} role="group" aria-label="일정표 이미지 첨부" className="min-w-0 space-y-2 pb-6 outline-none" onDragOver={e=>e.preventDefault()} onDrop={e=>e.preventDefault()} onPaste={e=>{const files=[...e.clipboardData.files];if(files.length && !busy){e.preventDefault();void pick(files);}}}>
@@ -211,14 +214,11 @@ export function ScheduleImageImportDialog({members,initialDate,onOpenChange,isAd
         </section>
       </Step>
       <Step>
-        <section ref={stepContent} tabIndex={-1} role="group" aria-label="일정 편집" className="grid min-w-0 items-start gap-3 pb-6 outline-none lg:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)]">
-          {source&&<section role="group" aria-label="원본 일정표" className="min-w-0 space-y-2 lg:sticky lg:top-0"><a href={source.url} target="_blank" rel="noreferrer" aria-label="첨부 이미지 크게 보기" className="block overflow-hidden rounded-lg"><img src={source.url} alt="첨부한 일정표" className="max-h-[55dvh] w-full object-contain"/></a><p className="truncate text-xs text-muted-foreground" title={source.file.name}>{source.file.name}</p></section>}
-        <div className="min-w-0 space-y-2">
-          {warnings.length>0 && <details className="rounded-lg border border-border p-3 text-xs text-muted-foreground"><summary className="cursor-pointer">인식 확인 사항 {warnings.length}건</summary>{warnings.map((w,i)=><p key={i} className="mt-2">{w}</p>)}</details>}
-          {rows.map((row,index)=>{const record=records.find(s=>s.request.changes.some(c=>c.clientId===row.clientId) || s.state==="unknown" && keyOf(s.request)===keyOf(row));return <ScheduleImageEditorRow key={row.clientId} row={row} index={index} members={members} isAdmin={isAdmin} context={contexts.get(keyOf(row))} duplicate={inspection.duplicates.has(row.clientId)} unresolved={inspection.unresolved.has(row.clientId)} locked={busy||reading||record?.state==="applied"||record?.state==="unknown"} onChange={change=>update(row.clientId,change)} onMember={uid=>changeMember(row.clientId,uid)}/>;})}
+        <section ref={stepContent} tabIndex={-1} role="group" aria-label="일정 편집" className="min-w-0 space-y-3 pb-6 outline-none">
+          {warnings.length>0 && <section aria-label="인식 확인 사항" className="rounded-lg border border-border p-3 text-xs text-muted-foreground"><h3 className="font-semibold">인식 확인 사항 {warnings.length}건</h3><ul className="mt-2 list-disc space-y-1 pl-4">{warnings.map((w,i)=><li key={i}>{w}</li>)}</ul></section>}
+          {rows.map((row,index)=>{const record=records.find(s=>s.request.changes.some(c=>c.clientId===row.clientId) || s.state==="unknown" && keyOf(s.request)===keyOf(row));return <ScheduleImageEditorRow key={row.clientId} row={row} index={index} members={members} isAdmin={isAdmin} sourceUrl={index === 0 ? source?.url : undefined} context={contexts.get(keyOf(row))} existing={inspection.targets.get(row.clientId)} incompatible={inspection.incompatible.has(row.clientId)} conflictingClues={inspection.conflictingClues.has(row.clientId)} ambiguous={inspection.ambiguous.has(row.clientId)} duplicate={inspection.duplicates.has(row.clientId)} unresolved={inspection.unresolved.has(row.clientId)} locked={busy||reading||record?.state==="applied"||record?.state==="unknown"} onChange={change=>update(row.clientId,change)} onMember={uid=>changeMember(row.clientId,uid)}/>;})}
           {rows.length>0 && <Button variant="outline" disabled={busy||reading||rows.length>=100} onClick={addRow}>빠진 일정 추가</Button>}
           {requested.map((r,i)=>queries[i].isError?<div key={keyOf(r)} className="text-sm text-destructive">기존 일정 비교 실패: {errorText(queries[i].error)} <Button variant="outline" disabled={busy||reading} onClick={()=>void compareAgain(keyOf(r))}>다시 비교</Button></div>:null)}
-        </div>
         </section>
       </Step>
       <Step>

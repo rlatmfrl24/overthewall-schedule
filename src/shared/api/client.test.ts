@@ -54,13 +54,14 @@ describe("apiFetch", () => {
     expect(new Headers(init?.headers).has("Content-Type")).toBe(false);
   });
 
-  it("Clerk token을 Authorization header로 추가하고 호출자 header를 우선한다", async () => {
+  it("호출자가 Authorization을 주면 현재 Clerk 세션의 토큰을 다시 읽지 않는다", async () => {
     const getToken = vi.fn().mockResolvedValue("session-token");
     vi.stubGlobal("window", { Clerk: { session: { getToken } } });
     const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(jsonResponse());
     vi.stubGlobal("fetch", fetchMock);
 
     await apiFetch("/api/example", {
+      auth: "required",
       headers: {
         Authorization: "Bearer caller-token",
         "X-Request-ID": "request-1",
@@ -69,7 +70,7 @@ describe("apiFetch", () => {
 
     const init = fetchMock.mock.calls[0]?.[1] as RequestInit | undefined;
     const headers = new Headers(init?.headers);
-    expect(getToken).toHaveBeenCalledOnce();
+    expect(getToken).not.toHaveBeenCalled();
     expect(headers.get("Authorization")).toBe("Bearer caller-token");
     expect(headers.get("X-Request-ID")).toBe("request-1");
     expect(headers.get("Content-Type")).toBe("application/json");

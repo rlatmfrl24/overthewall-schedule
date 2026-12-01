@@ -64,8 +64,9 @@ export async function applyImageGroup(db: D1Database, site: SiteId, value: Apply
     const context = await imageContext(db, site, group.memberUid, group.date, actor);
     if (context.expected !== group.expected) throw new ScheduleImageError("기존 일정이 변경되었습니다. 다시 비교해주세요.", 409);
     for (const input of inputs) {
-      if (input.id !== null && !context.schedules.some(s => s.id === input.id)) throw new ScheduleImageError("수정할 기존 일정을 다시 선택해주세요.", 409);
-      if (input.id === null && context.schedules.some(s => !retainedIds.includes(s.id) && s.status === input.status && s.start_time === input.startTime && (s.title ?? "") === (input.title ?? ""))) throw new ScheduleImageError("이미 같은 일정이 있습니다. 중복 항목을 제외해주세요.", 409);
+      if (input.id === null && context.schedules.length) throw new ScheduleImageError("기존 일정이 있습니다. 다시 비교한 뒤 수정해주세요.", 409);
+      if (input.id !== null && !context.schedules.some(s => s.id === input.id)) throw new ScheduleImageError("수정 대상을 찾을 수 없습니다. 기존 일정을 다시 비교해주세요.", 409);
+      if (context.schedules.some(s => !retainedIds.includes(s.id) && s.status === input.status && s.start_time === input.startTime && (s.title ?? "") === (input.title ?? ""))) throw new ScheduleImageError("이미 같은 일정이 있습니다. 중복 항목을 제외해주세요.", 409);
     }
     // Multi-row groups are all broadcasts; their protected conflict set is identical.
     const p = conflicts(inputs[0], retainedIds);

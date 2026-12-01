@@ -24,6 +24,24 @@ export interface UpsertSchedulePayload extends SchedulePayload {
   id?: number;
 }
 
+/** Values shown when the editor confirmed the impending deletion. */
+export type ScheduleConflictSnapshot = readonly [
+  id: number,
+  status: ScheduleStatus,
+  startTime: string | null,
+  title: string | null,
+];
+
+export interface SaveSchedulePayload extends UpsertSchedulePayload {
+  confirmedConflicts?: readonly ScheduleConflictSnapshot[];
+}
+
+export const SCHEDULE_SAVE_CONFLICT = {
+  changed: "SCHEDULE_IMPACT_CHANGED",
+  inaccessible: "SCHEDULE_IMPACT_INACCESSIBLE",
+  requestReused: "SCHEDULE_SAVE_KEY_REUSED",
+} as const;
+
 export interface SaveScheduleResult {
   success: boolean;
   action: "create" | "update" | "delete_conflicts";
