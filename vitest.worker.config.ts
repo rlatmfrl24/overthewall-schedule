@@ -263,6 +263,7 @@ return defineConfig({
           r2Buckets: ["ASSET_BUCKET"],
           bindings: {
             MULTIVIEW_MIGRATIONS: migrations.filter(({ queries }) => queries.some(query => query.startsWith("CREATE TABLE `multiview_channels`"))),
+            SCHEDULE_INPUT_MODE_MIGRATIONS: migrations.filter(({ queries }) => queries.some(query => query.startsWith("CREATE TABLE `schedule_input_modes`"))),
             ...(mode !== "feature" ? { SITE_SCHEMA_MIGRATIONS_GZIP: gzipSync(JSON.stringify(migrations)).toString("base64") } : {}),
             CONTENT_TRANSITION_CONTROL_MIGRATIONS: accessMigrations(["content_transitions"]),
             SCHEDULE_DAY_MIGRATION_SQL: readFileSync(path.resolve(__dirname, "drizzle/0096_unknown_hex.sql"), "utf8"),

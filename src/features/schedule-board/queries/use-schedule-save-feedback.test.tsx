@@ -6,6 +6,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { useScheduleSaveFeedback } from "./use-schedule-save-feedback";
 
 const saveMock = vi.hoisted(() => vi.fn());
+const auth = vi.hoisted(() => ({
+  session: null as { id: string; user: { id: string }; getToken: () => Promise<string | null> } | null,
+}));
+vi.mock("@clerk/clerk-react", () => ({ useSession: () => ({ isLoaded: true, session: auth.session }) }));
 vi.mock("@/features/schedules", () => ({ saveScheduleWithConflicts: saveMock }));
 
 const input = {
@@ -23,7 +27,7 @@ function setup() {
 }
 
 describe("schedule save feedback", () => {
-  afterEach(() => { cleanup(); vi.resetAllMocks(); });
+  afterEach(() => { cleanup(); vi.resetAllMocks(); auth.session = null; });
 
   it("서버 저장 결과와 입력 날짜를 성공 안내에 보존한다", async () => {
     saveMock.mockResolvedValue({ success: true, scheduleId: 42, deletedIds: [3, 4] });
@@ -68,6 +72,26 @@ describe("schedule save feedback", () => {
     await waitFor(() => expect(result.current.feedback?.refresh).toBe("ready"));
     expect(invalidate).toHaveBeenCalledTimes(2);
     expect(saveMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("인증을 잃어도 불확정 저장을 비로그인 요청으로 보내지 않는다", async () => {
+    const getToken = vi.fn().mockResolvedValueOnce("first-token").mockResolvedValueOnce(null).mockResolvedValueOnce("renewed-token");
+    auth.session = { id: "first-session", user: { id: "original-user" }, getToken };
+    saveMock.mockRejectedValueOnce(new Error("Response lost")).mockResolvedValueOnce({ success: true, scheduleId: 42, deletedIds: [] });
+    const { result, rerender } = setup();
+    await act(async () => { await expect(result.current.save(input)).rejects.toThrow("Response lost"); });
+    await act(async () => { await expect(result.current.save(input)).rejects.toMatchObject({ status: 401 }); });
+    auth.session = null;
+    rerender();
+    await act(async () => { await expect(result.current.save(input)).rejects.toMatchObject({ status: 401 }); });
+    auth.session = { id: "different-session", user: { id: "different-user" }, getToken };
+    rerender();
+    await act(async () => { await expect(result.current.save(input)).rejects.toMatchObject({ status: 401 }); });
+    expect(saveMock).toHaveBeenCalledTimes(1);
+    auth.session = { id: "renewed-session", user: { id: "original-user" }, getToken };
+    rerender();
+    await act(() => result.current.save(input));
+    expect(saveMock.mock.calls[1]).toEqual([input, saveMock.mock.calls[0][1], "renewed-token"]);
   });
 
   it("이전 저장의 늦은 조회 실패가 같은 일정의 최신 성공 안내를 덮지 않는다", async () => {

@@ -308,6 +308,7 @@ export const apiRoutes = {
     read: staticRoute("/api/schedule-board"),
   },
   schedules: {
+    inputMode: staticRoute("/api/schedules/me/input-mode"),
     imageAnalyze: staticRoute("/api/schedules/image-import/analyze"),
     imageContext: staticRoute("/api/schedules/image-import/context"),
     imageApply: staticRoute("/api/schedules/image-import/apply"),

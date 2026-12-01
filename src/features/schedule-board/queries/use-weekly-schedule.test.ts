@@ -11,6 +11,8 @@ const deleteScheduleMock = vi.hoisted(() => vi.fn());
 const saveScheduleWithConflictsMock = vi.hoisted(() => vi.fn());
 const useScheduleBoardMock = vi.hoisted(() => vi.fn());
 
+vi.mock("@clerk/clerk-react", () => ({ useSession: () => ({ isLoaded: true, session: null }) }));
+
 vi.mock("./use-schedule-board", () => ({
   useScheduleBoard: useScheduleBoardMock,
 }));
@@ -78,7 +80,7 @@ describe("useWeeklySchedule", () => {
     expect(result.current.initialMemberUid).toBe(1);
 
     await act(async () => {
-      await result.current.handleSaveSchedule({
+      const saved = await result.current.scheduleSave.save({
         id: 11,
         member_uid: 1,
         date: new Date("2026-02-14T00:00:00Z"),
@@ -86,10 +88,11 @@ describe("useWeeklySchedule", () => {
         title: "저장",
         status: "방송",
       });
+      expect(saved.scheduleId).toBe(11);
     });
 
     expect(saveScheduleWithConflictsMock).toHaveBeenCalledTimes(1);
-    expect(result.current.isEditDialogOpen).toBe(false);
+    expect(result.current.isEditDialogOpen).toBe(true);
     expect(result.current.editingSchedule).toBeNull();
   });
 

@@ -8,6 +8,7 @@ import { SiteSeoProvider } from "@/shared/seo";
 import { InteractionProvider } from "@/app/providers/interaction-provider";
 import { UiScopeContext } from "@/shared/lib/ui-scope";
 import { SitePublicationBoundary } from "@/app/providers/site-publication-boundary";
+import { ScheduleInputModeProvider } from "@/features/schedules";
 
 const RootComponent = () => {
   const location = useLocation();
@@ -42,10 +43,12 @@ const RootComponent = () => {
     );
   } else {
     content = (
-      <PublicAppShell>
-        <Outlet />
-        {!isMultiviewRoute && !isPlayRoute && !isFeedRoute && <Footer />}
-      </PublicAppShell>
+      <ScheduleInputModeProvider>
+        <PublicAppShell>
+          <Outlet />
+          {!isMultiviewRoute && !isPlayRoute && !isFeedRoute && <Footer />}
+        </PublicAppShell>
+      </ScheduleInputModeProvider>
     );
   }
 

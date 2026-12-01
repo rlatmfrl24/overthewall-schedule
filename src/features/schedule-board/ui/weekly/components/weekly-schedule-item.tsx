@@ -1,6 +1,12 @@
 import { Ban, Clock3, Flame, Radio } from "lucide-react";
+import type { CSSProperties } from "react";
 import { cn, getContrastColor, hexToRgba } from "@/shared/lib/utils";
 import type { ScheduleItem, ScheduleStatus } from "@/features/schedules";
+import {
+  offScheduleBadgeClassName,
+  offScheduleCardClassName,
+  scheduleEditFocusClassName,
+} from "../../components/schedule-status-styles";
 
 interface WeeklyScheduleItemProps {
   schedule: ScheduleItem;
@@ -15,7 +21,6 @@ export const WeeklyScheduleItem = ({
 }: WeeklyScheduleItemProps) => {
   const isBroadcast = schedule.status === "방송";
   const isOff = schedule.status === "휴방";
-  const isGuerrilla = schedule.status === "게릴라";
   const accentTextColor = getContrastColor(mainColor);
 
   const rawTitle = schedule.title?.trim() ?? "";
@@ -39,32 +44,33 @@ export const WeeklyScheduleItem = ({
       ? {
           label: "방송",
           icon: Radio,
-          cardClassName: "border-border/80 bg-background/95",
+          cardClassName: "border-[color:var(--weekly-broadcast-border)] bg-background/95 dark:border-[#626262] dark:bg-[#303030] dark:shadow-md",
           chipClassName: "",
         }
       : schedule.status === "휴방"
         ? {
             label: "휴방",
             icon: Ban,
-            cardClassName:
-              "border-rose-200/90 bg-background/95 dark:border-rose-900/70 dark:bg-card/95",
-            chipClassName:
-              "border-transparent bg-rose-600 text-white dark:bg-rose-500 dark:text-white",
+            cardClassName: cn(
+              offScheduleCardClassName,
+              "dark:border-[#303030] dark:bg-card dark:shadow-none",
+              "dark:hover:translate-y-0 dark:hover:bg-[#202020] dark:hover:shadow-none dark:active:scale-100",
+            ),
+            chipClassName: cn(offScheduleBadgeClassName, "dark:border-[#454545] dark:bg-transparent dark:text-neutral-300 dark:shadow-none"),
           }
         : schedule.status === "게릴라"
           ? {
               label: "게릴라",
               icon: Flame,
               cardClassName:
-                "border-amber-300/90 bg-background/95 dark:border-amber-800/80 dark:bg-card/95",
-              chipClassName:
-                "border-transparent bg-amber-200 text-amber-950 dark:bg-amber-300 dark:text-amber-950",
+                "border-[color:var(--schedule-guerrilla-border)] bg-background/95 dark:border-[#414141] dark:bg-[#242424] dark:hover:-translate-y-px dark:hover:shadow-sm",
+              chipClassName: "schedule-guerrilla-badge",
             }
           : {
               label: "미정",
               icon: Radio,
               cardClassName:
-                "border-slate-200/90 bg-background/95 dark:border-slate-800/80 dark:bg-card/95",
+                "border-slate-200/90 bg-background/95 dark:border-[#454545] dark:bg-card/95",
               chipClassName:
                 "border-transparent bg-slate-800 text-white dark:bg-slate-200 dark:text-slate-950",
             };
@@ -77,7 +83,7 @@ export const WeeklyScheduleItem = ({
       className={cn(
         "group/weekly-schedule flex min-h-[76px] w-full flex-1 flex-col gap-1.5 rounded-lg border p-2 text-left shadow-sm transition-all duration-200",
         "hover:-translate-y-0.5 hover:shadow-md active:scale-[0.98]",
-        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-offset-2",
+        scheduleEditFocusClassName,
         statusMeta.cardClassName
       )}
       onClick={onClick}
@@ -86,7 +92,7 @@ export const WeeklyScheduleItem = ({
       }`}
       data-weekly-schedule-card="true"
       data-weekly-schedule-status={schedule.status}
-      style={isBroadcast ? { borderColor: hexToRgba(mainColor, 0.4) } : undefined}
+      style={isBroadcast ? { "--weekly-broadcast-border": hexToRgba(mainColor, 0.4) } as CSSProperties : undefined}
     >
       <div className="flex flex-wrap items-center gap-1.5">
         {isBroadcast ? (
@@ -126,7 +132,7 @@ export const WeeklyScheduleItem = ({
       <span
         className={cn(
           "line-clamp-2 text-[13px] font-black leading-[1.35] text-foreground md:text-sm",
-          (isOff || isGuerrilla) && "text-foreground"
+          isOff && "dark:text-muted-foreground"
         )}
         data-weekly-schedule-title="true"
       >

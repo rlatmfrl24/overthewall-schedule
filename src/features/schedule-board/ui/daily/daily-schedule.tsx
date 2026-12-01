@@ -10,8 +10,8 @@ import {
   deleteSchedule,
   ScheduleDialog,
   ScheduleAddMenu,
+  useScheduleInputModePreference,
   type ScheduleItem,
-  type ScheduleStatus,
 } from "@/features/schedules";
 import {
   isNoticeVisibleOnDate,
@@ -93,6 +93,7 @@ export const DailySchedule = ({
 }: DailyScheduleProps) => {
   const queryClient = useQueryClient();
   const scheduleSave = useScheduleSaveFeedback();
+  const inputModePreference = useScheduleInputModePreference();
   const [editingSchedule, setEditingSchedule] = useState<ScheduleItem | null>(
     null,
   );
@@ -245,19 +246,6 @@ export const DailySchedule = ({
   const hasDailyContextRow =
     ddayForToday.length > 0 || visibleNotices.length > 0;
   const isDailyScheduleLoading = isScheduleBoardLoading || !hasLoaded;
-
-  const handleSaveSchedule = async (data: {
-    id?: number;
-    member_uid: number;
-    date: Date;
-    start_time: string | null;
-    title: string;
-    status: ScheduleStatus;
-  }) => {
-    await scheduleSave.save(data);
-    setIsEditDialogOpen(false);
-    setEditingSchedule(null);
-  };
 
   const handleDeleteSchedule = async (id: number) => {
     try {
@@ -837,6 +825,8 @@ export const DailySchedule = ({
 
       {/* Edit Dialog */}
       <ScheduleDialog
+        inputMode={inputModePreference?.mode}
+        resolveInputMode={inputModePreference?.resolveAccountMode}
         isAdmin={isAdmin}
         open={isEditDialogOpen}
         onOpenChange={(open) => {
@@ -846,7 +836,7 @@ export const DailySchedule = ({
             setInitialMemberUid(null);
           }
         }}
-        onSubmit={handleSaveSchedule}
+        onSubmit={scheduleSave.save}
         onDelete={handleDeleteSchedule}
         members={editorMembers.data ?? members}
         initialDate={currentDate}

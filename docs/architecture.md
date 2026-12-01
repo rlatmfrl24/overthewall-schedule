@@ -392,6 +392,8 @@ flowchart TB
 
 ### 6.1 일정 조회·수정·자동 수집
 
+`POST /api/schedules/save`는 확인한 삭제 대상의 ID·상태·시각·제목을 현재 행과 같은 D1 배치에서 대조한다. 대상이 달라졌거나 공개 화면에서 확인할 수 없는 일정이 있으면 `409`를 반환하고 배치를 롤백한다. `confirmedConflicts`가 없는 요청은 빈 확인 목록으로 처리한다. 동일한 사용자 범위에서 같은 `Idempotency-Key`와 내용이 다시 오면 배치에 기록한 최초 결과를 반환한다. 익명 편집도 요청 키를 사용한다.
+
 ```mermaid
 flowchart TB
   subgraph read["일정 조회"]
@@ -412,7 +414,7 @@ flowchart TB
     saveUseCase["saveScheduleWithConflicts"]
     saveApi["POST /api/schedules/save"]
     scheduleService["ScheduleService<br/>validation · write policy"]
-    atomicBatch["D1 atomic batch<br/>conflict 정리 + 일정 변경 + update log"]
+    atomicBatch["D1 atomic batch<br/>확인 목록 대조 + 일정 변경 + 이력 + 요청 결과"]
 
     dialog --> mutationCaller
     mutationCaller --> saveUseCase

@@ -12,6 +12,22 @@ import {
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
 
+export const scheduleInputModes = sqliteTable("schedule_input_modes", {
+  user_id: text().primaryKey().notNull(),
+  mode: text({ enum: ["single", "stepper"] }).notNull(),
+}, table => [
+  check("schedule_input_modes_mode_check", sql`${table.mode} IN ('single', 'stepper')`),
+]);
+
+export const scheduleSaveReceipts = sqliteTable("schedule_save_receipts", {
+  actor_key: text().notNull(),
+  request_key: text().notNull(),
+  request_hash: text().notNull(),
+  result_json: text().notNull(),
+}, table => [
+  primaryKey({ columns: [table.actor_key, table.request_key] }),
+]);
+
 export const scheduleImageReads = sqliteTable("schedule_image_reads", {
   id: text().primaryKey(), site_id: text().notNull(), actor_id: text().notNull(),
   month: text().notNull(), day: text().notNull(), active_until: integer().notNull(),

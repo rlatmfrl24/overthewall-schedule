@@ -14,6 +14,7 @@ type ChoiceGroupProps<T extends string> = {
   value: T;
   onValueChange: (value: T) => void;
   options: readonly ChoiceOption<T>[];
+  disabled?: boolean;
   presentation?: "cards" | "pills";
   cardColumns?: 2 | 3;
   className?: string;
@@ -25,6 +26,7 @@ export function ChoiceGroup<T extends string>({
   value,
   onValueChange,
   options,
+  disabled = false,
   presentation = "pills",
   cardColumns = 3,
   className,
@@ -32,7 +34,7 @@ export function ChoiceGroup<T extends string>({
   const name = useId();
 
   return (
-    <fieldset className={cn("space-y-3", className)}>
+    <fieldset disabled={disabled} className={cn("space-y-3", className)}>
       <legend className="text-sm font-semibold leading-none">{label}</legend>
       {description ? (
         <p className="text-sm leading-relaxed text-muted-foreground">
@@ -59,6 +61,7 @@ export function ChoiceGroup<T extends string>({
                 presentation === "cards"
                   ? "flex min-h-20 items-start gap-3 rounded-lg border bg-background p-3 hover:bg-muted/50"
                   : "inline-flex min-h-9 max-sm:min-h-11 items-center gap-2 rounded-full border bg-background px-3 py-1.5 text-sm hover:bg-muted/50",
+                disabled && "cursor-not-allowed",
                 selected &&
                   "border-primary bg-primary/5 text-foreground shadow-xs dark:bg-primary/10",
               )}

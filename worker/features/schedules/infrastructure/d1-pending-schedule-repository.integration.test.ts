@@ -21,6 +21,7 @@ const TEST_SCHEMA = [
   "DROP TABLE IF EXISTS members",
   `CREATE TABLE members (
      uid INTEGER PRIMARY KEY,
+     code TEXT,
      name TEXT NOT NULL
    )`,
   `CREATE TABLE schedules (
@@ -384,6 +385,7 @@ describe("D1 pending schedule transaction", () => {
         status: "방송",
       },
       actor,
+      [[7, "휴방", null, "휴방"]],
     );
 
     const schedules = await env.otw_db

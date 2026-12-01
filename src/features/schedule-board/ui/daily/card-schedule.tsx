@@ -1,6 +1,11 @@
 import type { ScheduleItem, ScheduleStatus } from "@/features/schedules";
 import { cn, getContrastColor } from "@/shared/lib/utils";
 import { Ban, Clock3, Flame, Radio } from "lucide-react";
+import {
+  offScheduleBadgeClassName,
+  offScheduleCardClassName,
+  scheduleEditFocusClassName,
+} from "../components/schedule-status-styles";
 
 interface CardScheduleProps {
   schedule: ScheduleItem;
@@ -48,19 +53,16 @@ export const CardSchedule = ({
         ? {
             label: "휴방",
             icon: Ban,
-            cardClassName:
-              "border-rose-200/90 bg-background/90 dark:border-rose-900/70 dark:bg-card/90",
-            chipClassName:
-              "border-transparent bg-rose-600 text-white dark:bg-rose-500 dark:text-white",
+            cardClassName: offScheduleCardClassName,
+            chipClassName: offScheduleBadgeClassName,
           }
         : schedule.status === "게릴라"
           ? {
               label: "게릴라 방송",
               icon: Flame,
               cardClassName:
-                "border-amber-300/90 bg-background/90 dark:border-amber-800/80 dark:bg-card/90",
-              chipClassName:
-                "border-transparent bg-amber-200 text-amber-950 dark:bg-amber-300 dark:text-amber-950",
+                "border-[color:var(--schedule-guerrilla-border)] bg-background/90 dark:bg-card/90",
+              chipClassName: "schedule-guerrilla-badge",
             }
           : {
               label: "시간 미정",
@@ -95,8 +97,7 @@ export const CardSchedule = ({
         "group/schedule relative flex min-h-[84px] flex-col overflow-hidden rounded-xl border p-3 text-left shadow-sm transition-all duration-200",
         "gap-2.5 hover:-translate-y-0.5 hover:shadow-md active:scale-[0.98]",
         compact && "min-h-[68px] gap-2 rounded-lg p-2.5",
-        onClick &&
-          "cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-offset-2",
+        onClick && ["cursor-pointer", scheduleEditFocusClassName],
         statusMeta.cardClassName
       )}
       data-schedule-card="true"

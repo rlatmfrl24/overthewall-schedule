@@ -1,6 +1,6 @@
 import { format } from "date-fns";
 import { useSiteContentDate } from "@/features/site-content";
-import { ScheduleDialog } from "@/features/schedules";
+import { ScheduleDialog, useScheduleInputModePreference } from "@/features/schedules";
 import { WeeklyGridSkeleton } from "./components/weekly-grid-skeleton";
 import {
   AlertDialog,
@@ -18,7 +18,9 @@ import { NoticeBanner } from "@/features/notices";
 import { ScheduleUpdatedAt } from "../components/schedule-updated-at";
 
 export const WeeklySchedule = ({ isAdmin = false }: { isAdmin?: boolean }) => {
+  const inputModePreference = useScheduleInputModePreference();
   const {
+    scheduleSave,
     currentDate,
     updatedAt,
     members,
@@ -40,7 +42,6 @@ export const WeeklySchedule = ({ isAdmin = false }: { isAdmin?: boolean }) => {
     nextWeek,
     prevWeek,
     goToday,
-    handleSaveSchedule,
     handleDeleteSchedule,
     openAddDialog,
     openEditDialog,
@@ -90,6 +91,8 @@ export const WeeklySchedule = ({ isAdmin = false }: { isAdmin?: boolean }) => {
 
       {/* Edit Dialog */}
       <ScheduleDialog
+        inputMode={inputModePreference?.mode}
+        resolveInputMode={inputModePreference?.resolveAccountMode}
         isAdmin={isAdmin}
         open={isEditDialogOpen}
         onOpenChange={(open) => {
@@ -99,7 +102,7 @@ export const WeeklySchedule = ({ isAdmin = false }: { isAdmin?: boolean }) => {
             setInitialMemberUid(undefined);
           }
         }}
-        onSubmit={handleSaveSchedule}
+        onSubmit={scheduleSave.save}
         onDelete={handleDeleteSchedule}
         members={editorMembers}
         initialDate={dialogDate || currentDate}

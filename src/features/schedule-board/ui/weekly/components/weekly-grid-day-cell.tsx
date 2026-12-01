@@ -27,8 +27,6 @@ export const WeeklyGridDayCell = ({
   onAddSchedule,
   onEditSchedule,
 }: WeeklyGridDayCellProps) => {
-  const bgTint = hexToRgba(subColor, 0.06);
-
   // Sort: Time -> Title
   const sortedSchedules = useMemo(() => {
     return [...schedules].sort((a, b) => {
@@ -41,6 +39,7 @@ export const WeeklyGridDayCell = ({
   }, [schedules]);
 
   const hasSchedule = sortedSchedules.length > 0;
+  const hasMemberTint = sortedSchedules.some((schedule) => schedule.status !== "휴방");
 
   return (
     <div
@@ -48,7 +47,7 @@ export const WeeklyGridDayCell = ({
         "flex min-h-[84px] flex-col gap-1.5 border-b border-r border-border p-1.5 transition-all last:border-r-0 group-last:border-b-0 md:min-h-[96px] md:p-2",
         hasSchedule ? "bg-card" : "bg-muted/20"
       )}
-      style={hasSchedule ? { backgroundColor: bgTint } : {}}
+      style={hasMemberTint ? { backgroundColor: hexToRgba(subColor, 0.06) } : undefined}
     >
       {hasSchedule ? (
         sortedSchedules.map((schedule, idx) => (

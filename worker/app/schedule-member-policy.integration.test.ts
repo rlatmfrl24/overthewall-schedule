@@ -12,6 +12,7 @@ import { applyLiveScheduleFillPlan, autoFillUndecidedLiveSchedules, type LiveSta
 import { executeHolidayCollectorCommand } from "../features/schedules/infrastructure/holiday-suggestions";
 import { autoUpdateSchedules, executeChzzkObservationScan, readAutoUpdateMatchTargets } from "../features/schedules/infrastructure/auto-update";
 import { allowsAutomaticSchedule } from "../features/schedules/infrastructure/automatic-schedule-policy";
+import { SCHEDULE_SAVE_CONFLICT, type SaveScheduleResult, type ScheduleConflictSnapshot, type ScheduleDto } from "@contracts/schedules";
 
 const d1 = env.otw_db;
 const origin = "http://localhost:5174";
@@ -24,7 +25,7 @@ let keys: CryptoKeyPair;
 let jwk: JsonWebKey;
 const encode = (value: Uint8Array) => btoa(String.fromCharCode(...value)).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
 const part = (value: unknown) => encode(new TextEncoder().encode(JSON.stringify(value)));
-async function request(path: string, user?: string, body?: unknown, method = body ? "POST" : "GET") {
+async function request(path: string, user?: string, body?: unknown, method = body ? "POST" : "GET", requestKey?: string, invalidToken = false) {
   const headers = new Headers({ "Origin": origin });
   if (user) {
     const input = `${part({ alg: "RS256", kid: "policy-key" })}.${part({ iss: issuer, azp: origin, sub: user, exp: Math.floor(Date.now() / 1000) + 3600 })}`;
@@ -32,6 +33,8 @@ async function request(path: string, user?: string, body?: unknown, method = bod
     headers.set("Authorization", `Bearer ${input}.${encode(new Uint8Array(signature))}`);
   }
   if (body) headers.set("Content-Type", "application/json");
+  if (requestKey) headers.set("Idempotency-Key", requestKey);
+  if (invalidToken) headers.set("Authorization", "Bearer invalid-token");
   return handleWorkerFetch(new Request(origin + path, { method, headers, body: body ? JSON.stringify(body) : undefined }), runtime);
 }
 const input = { member_uid: 1, date: "2026-11-16", title: "관리자 예외 방송", status: "방송", start_time: "20:00" };
@@ -58,11 +61,89 @@ beforeEach(async () => {
     throw new Error("Unexpected provider request: " + String(url));
   }));
   await d1.batch([
-    ...["pending_schedules", "schedule_day_assessments", "schedule_broadcast_observations", "update_logs", "schedules", "members"].map(table => d1.prepare(`DELETE FROM ${table}`)),
+    ...["pending_schedules", "schedule_day_assessments", "schedule_broadcast_observations", "schedule_save_receipts", "update_logs", "schedules", "members"].map(table => d1.prepare(`DELETE FROM ${table}`)),
     d1.prepare("INSERT INTO members(uid,code,name,url_chzzk) VALUES(1,'bing_hayu','빙하유',?),(2,'yang_mei','양메이',NULL)").bind("https://chzzk.naver.com/" + channelId),
   ]);
 });
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); });
+
+const broadcastDraft = { member_uid: 2, date: "2026-11-14", title: "확인한 방송\n두 번째 줄", status: "방송", start_time: "20:00" } as const;
+const save = (body: object, key?: string, user?: string) => request("/api/schedules/save", user, body, "POST", key);
+const readSavedSchedules = async () => (await request("/api/schedules?date=" + broadcastDraft.date)).json<ScheduleDto[]>();
+const snapshots = (schedules: ScheduleDto[]): ScheduleConflictSnapshot[] =>
+  schedules.map(({ id, status, start_time, title }) => [id, status, start_time, title]);
+
+it.each(["추가", "내용 변경"])("확인한 삭제 대상에 %s가 생기면 재확인 전까지 일정과 이력을 보존한다", async change => {
+  const first = await save(broadcastDraft);
+  expect(first.status).toBe(200);
+  const observed = snapshots(await readSavedSchedules());
+  expect(observed).toHaveLength(1);
+  if (change === "추가") {
+    const second = await save({ ...broadcastDraft, title: "다른 사용자 방송" });
+    expect(second.status).toBe(200);
+  } else {
+    const modified = await save({ ...broadcastDraft, id: observed[0][0], title: "수정된 방송" });
+    expect(modified.status).toBe(200);
+  }
+  const current = await readSavedSchedules();
+  const off = { ...broadcastDraft, status: "휴방", title: "휴방", start_time: null };
+  const rejected = await save({ ...off, confirmedConflicts: observed }, "stale-confirmation-key");
+  expect(rejected.status).toBe(409);
+  expect(await rejected.json()).toMatchObject({ error: { code: SCHEDULE_SAVE_CONFLICT.changed } });
+  expect((await save(off)).status).toBe(409);
+  expect(await readSavedSchedules()).toEqual(current);
+  expect(await d1.prepare("SELECT 1 FROM update_logs WHERE action='delete'").first()).toBeNull();
+  expect(await d1.prepare("SELECT 1 FROM schedule_save_receipts").first()).toBeNull();
+
+  const confirmed = { ...off, confirmedConflicts: snapshots(current) };
+  const result = await (await save(confirmed, "confirmed-replacement-key")).json<SaveScheduleResult>();
+  expect(result).toMatchObject({ success: true, deletedIds: current.map(schedule => schedule.id).sort((a, b) => a - b) });
+  expect(await (await save(confirmed, "confirmed-replacement-key")).json()).toEqual(result);
+  expect(await readSavedSchedules()).toMatchObject([{ id: result.scheduleId, status: "휴방" }]);
+});
+
+it("같은 키와 초안이 동시에 들어와도 방송·이력은 한 건이며 최초 결과를 돌려준다", async () => {
+  const draft = { ...broadcastDraft, confirmedConflicts: [] };
+  const key = "replayed-broadcast-key";
+  const responses = await Promise.all([save(draft, key), save(draft, key)]);
+  for (const response of responses) expect(response.status, await response.clone().text()).toBe(200);
+  const [first, second] = await Promise.all(responses.map(response => response.json<SaveScheduleResult>()));
+  expect(second).toEqual(first);
+  expect(await readSavedSchedules()).toMatchObject([{ id: first.scheduleId, title: draft.title }]);
+  expect((await d1.prepare("SELECT schedule_id FROM update_logs").all()).results).toEqual([{ schedule_id: first.scheduleId }]);
+  expect(await (await save(draft, key)).json()).toEqual(first);
+  const reused = await save({ ...draft, title: "다른 초안" }, key);
+  expect(reused.status).toBe(409);
+  expect(await reused.json()).toMatchObject({ error: { code: SCHEDULE_SAVE_CONFLICT.requestReused } });
+  expect((await save({ ...draft, title: "로그인 사용자 초안" }, key, "viewer")).status).toBe(200);
+  expect(await readSavedSchedules()).toHaveLength(2);
+});
+
+it("아이디가 있는 저장 요청의 인증이 실패하면 비로그인으로 재실행하지 않는다", async () => {
+  const draft = { ...broadcastDraft, confirmedConflicts: [] };
+  const key = "signed-broadcast-retry-key";
+  const first = await save(draft, key, "viewer");
+  expect(first.status).toBe(200);
+  const response = await request("/api/schedules/save", undefined, draft, "POST", key, true);
+  expect(response.status).toBe(401);
+  const replay = await save(draft, key, "viewer");
+  expect(await replay.json()).toEqual(await first.json());
+  expect(await readSavedSchedules()).toHaveLength(1);
+  expect((await d1.prepare("SELECT actor_id FROM update_logs").all()).results).toEqual([{ actor_id: "viewer" }]);
+});
+
+it("공개 화면에서 확인할 수 없는 보관 일정은 저장 과정에서 삭제되지 않는다", async () => {
+  const id = await d1.prepare(`
+    INSERT INTO schedules (member_uid,date,status,title,content_access) VALUES (2,?,'휴방','보관 기록','admin_archive') RETURNING id
+  `).bind(broadcastDraft.date).first<number>("id");
+  expect(await readSavedSchedules()).toEqual([]);
+  const response = await save({ ...broadcastDraft, confirmedConflicts: [] }, "protected-schedule-key");
+  expect(response.status).toBe(409);
+  expect(await response.json()).toMatchObject({ error: { code: SCHEDULE_SAVE_CONFLICT.inaccessible } });
+  expect(await d1.prepare("SELECT id FROM schedules WHERE content_access='admin_archive'").first("id")).toBe(id);
+  expect(await d1.prepare("SELECT 1 FROM update_logs").first()).toBeNull();
+});
+
 it("실제 관리자 승인 경로는 선택한 편집값을 D1에 저장하고 비관리자·원본·이력을 보호한다",async()=>{
   const fixture = await manualApprovalFixture();
   expect((await request("/api/settings/pending/actions","viewer",fixture.payload)).status).toBe(403);
