@@ -59,7 +59,7 @@ export async function saveSchedule(payload: SaveSchedulePayload, requestId?: str
   return apiFetch<SaveScheduleResult>(apiRoutes.schedules.save.build(), {
     method: "POST",
     json: payload,
-    headers,
+    ...(requestId || token ? { headers } : {}),
     ...(token === undefined ? {} : { auth: token ? "required" : "omit", credentials: "omit" }),
   });
 }

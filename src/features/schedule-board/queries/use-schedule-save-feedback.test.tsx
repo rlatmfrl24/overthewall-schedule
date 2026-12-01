@@ -6,7 +6,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { useScheduleSaveFeedback } from "./use-schedule-save-feedback";
 
 const saveMock = vi.hoisted(() => vi.fn());
-const auth = vi.hoisted(() => ({ session: null as { id: string; getToken: () => Promise<string | null> } | null }));
+const auth = vi.hoisted(() => ({
+  session: null as { id: string; user: { id: string }; getToken: () => Promise<string | null> } | null,
+}));
 vi.mock("@clerk/clerk-react", () => ({ useSession: () => ({ isLoaded: true, session: auth.session }) }));
 vi.mock("@/features/schedules", () => ({ saveScheduleWithConflicts: saveMock }));
 
@@ -74,7 +76,7 @@ describe("schedule save feedback", () => {
 
   it("인증을 잃어도 불확정 저장을 비로그인 요청으로 보내지 않는다", async () => {
     const getToken = vi.fn().mockResolvedValueOnce("first-token").mockResolvedValueOnce(null).mockResolvedValueOnce("renewed-token");
-    auth.session = { id: "same-session", getToken };
+    auth.session = { id: "first-session", user: { id: "original-user" }, getToken };
     saveMock.mockRejectedValueOnce(new Error("Response lost")).mockResolvedValueOnce({ success: true, scheduleId: 42, deletedIds: [] });
     const { result, rerender } = setup();
     await act(async () => { await expect(result.current.save(input)).rejects.toThrow("Response lost"); });
@@ -82,8 +84,11 @@ describe("schedule save feedback", () => {
     auth.session = null;
     rerender();
     await act(async () => { await expect(result.current.save(input)).rejects.toMatchObject({ status: 401 }); });
+    auth.session = { id: "different-session", user: { id: "different-user" }, getToken };
+    rerender();
+    await act(async () => { await expect(result.current.save(input)).rejects.toMatchObject({ status: 401 }); });
     expect(saveMock).toHaveBeenCalledTimes(1);
-    auth.session = { id: "same-session", getToken };
+    auth.session = { id: "renewed-session", user: { id: "original-user" }, getToken };
     rerender();
     await act(() => result.current.save(input));
     expect(saveMock.mock.calls[1]).toEqual([input, saveMock.mock.calls[0][1], "renewed-token"]);
