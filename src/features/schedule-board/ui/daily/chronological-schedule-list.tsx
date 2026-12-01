@@ -255,14 +255,9 @@ const ScheduleBoardRow = ({
             className="h-9 w-9 shrink-0 rounded-full object-cover ring-1 ring-border"
           />
           <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <span className="whitespace-normal break-words text-base font-black leading-tight text-foreground">
-                {member.name}
-              </span>
-              {isLive && (
-                <span className="h-2 w-2 shrink-0 rounded-full bg-red-500" />
-              )}
-            </div>
+            <span className="block whitespace-normal break-words text-base font-black leading-tight text-foreground">
+              {member.name}
+            </span>
             {getCurrentMemberAffiliation(member, site) && (
               <p className="truncate text-xs font-bold text-muted-foreground">
                 {getCurrentMemberAffiliation(member, site)}
@@ -487,6 +482,7 @@ const SideScheduleItem = ({
 }) => {
   const title = getScheduleDisplayTitle(entry.schedule);
   const isOff = entry.schedule.status === "휴방";
+  const isGuerrilla = entry.schedule.status === "게릴라";
   const time = formatScheduleTime(entry.schedule.start_time);
   const accessibleLabel = isOff
     ? [member.name, "휴방", title, time].filter(Boolean).join(" ")
@@ -535,11 +531,13 @@ const SideScheduleItem = ({
           </>
         ) : (
           <>
-            <span
-              className="h-1.5 w-8 rounded-full"
-              style={{ backgroundColor: member.main_color || "#14b8a6" }}
-            />
-            {entry.schedule.status === "게릴라" && !time ? (
+            {!isGuerrilla && (
+              <span
+                className="h-1.5 w-8 rounded-full"
+                style={{ backgroundColor: member.main_color || "#14b8a6" }}
+              />
+            )}
+            {isGuerrilla && !time ? (
               <StatusPill schedule={entry.schedule} isLive={false} />
             ) : (
               <span className="text-xs font-bold text-muted-foreground tabular-nums">

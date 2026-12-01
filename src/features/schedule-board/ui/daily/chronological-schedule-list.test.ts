@@ -85,8 +85,13 @@ describe("ChronologicalScheduleList", () => {
     expect(screen.queryByText("321")).toBeNull();
     expect(screen.queryByRole("button", { name: /전체/ })).toBeNull();
     expect(screen.queryByRole("button", { name: /LIVE/ })).toBeNull();
-    expect(screen.getByText("정규 방송")).toBeTruthy();
-    expect(screen.getByText("게릴라 방송")).toBeTruthy();
+    const liveRow = screen.getByRole("button", { name: "20:00 온 하루 정규 방송" });
+    expect(within(liveRow).getByText("LIVE")).toBeTruthy();
+    expect(within(liveRow).getByRole("button", { name: "방송 보러가기" })).toBeTruthy();
+    expect(liveRow.querySelector(".bg-red-500")).toBeNull();
+    const guerrillaRow = screen.getByRole("button", { name: "하네 게릴라 방송" });
+    expect(within(guerrillaRow).getByText("게릴라")).toBeTruthy();
+    expect(guerrillaRow.querySelector("[style*='background-color']")).toBeNull();
   });
 
   it("휴방 행에 휴방 표시와 명시된 시간을 표시하고 편집을 연다", () => {
